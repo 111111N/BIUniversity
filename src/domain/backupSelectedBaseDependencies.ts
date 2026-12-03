@@ -12,16 +12,15 @@ import { inspectArchivedSubjectStates } from "./backupSubjectStates";
 import { inspectArchivedScheduleConflicts } from "./backupScheduleConflicts";
 import { inspectArchivedSchedulePublications } from "./backupSchedulePublications";
 import { resolveArchivedAccountHistory, type ArchivedAccountHistoryIndex } from "./backupAccountHistory";
-import { inspectArchivedStudentNumbers } from "./backupStudentNumbers";
-import { inspectArchivedStudentNumberHistory } from "./backupStudentNumberHistory";
-import { inspectArchivedStudentOperations } from "./backupStudentOperations";
-import { inspectArchivedStudentImports } from "./backupStudentImports";
+import { loadBackupStudentChecks } from "./backupStudentChecksLoader";
 import { isCanonicalBackupInstant } from "./backupHistoryTime";
+import type { ArchivedAccountCreations } from "./backupAccountCreations";
 
 interface Sources {
   accounts?: AccountsDocument; groups?: GroupCatalogDocument; subjects?: SubjectCatalogDocument;
   schedule?: ManagedScheduleSnapshot; rooms?: RoomsDocument; assessments?: AssessmentDocument;
   accountHistory?: ArchivedAccountHistoryIndex;
+  accountCreations?: ArchivedAccountCreations;
 }
 
 /** Sources have passed full-source selection. Current roles never prove historical authority. */
@@ -88,10 +87,13 @@ export async function inspectSelectedBaseDependencies(sources: Sources, checkedA
     if (accounts.version === 1) issue({ kind: "accounts", level: "review", code: "unconfirmed-selected-legacy-people", message: "Старый документ учёток не содержит подтверждённого реестра людей и его истории. Человек не создавался и не объединялся по ФИО." });
     if (accounts.history.length || accounts.personHistory?.length || accounts.educationEvents?.length) issue({ kind: "accounts", level: "review", code: "unconfirmed-selected-account-authority", message: "Наличие авторов в выбранных учётках не подтверждает их роли и полномочия на момент исторических действий." });
     const history = await resolveArchivedAccountHistory(accounts.history, signal, sources.accountHistory);
+    const { inspectArchivedStudentNumbers, inspectArchivedStudentNumberHistory, inspectArchivedStudentOperations, inspectArchivedStudentImports } = await loadBackupStudentChecks(signal);
     for (const finding of (await inspectArchivedStudentNumbers(accounts, signal)).issues) issue(finding);
     for (const finding of (await inspectArchivedStudentNumberHistory(accounts, signal, history)).issues) issue(finding);
     for (const finding of (await inspectArchivedStudentOperations(accounts, signal, history)).issues) issue(finding);
-    for (const finding of (await inspectArchivedStudentImports(accounts, signal, history)).issues) issue(finding);
+    for (const finding of (await inspectArchivedStudentImports(accounts, signal, history, sources.accountCreations)).issues) issue(finding);
+    const { inspectArchivedStudentEducationHistory } = await import("./backupStudentEducationHistory");
+    for (const finding of (await inspectArchivedStudentEducationHistory(accounts, signal, history)).issues) issue(finding);
   }
   if (groups) {
     for (const group of groups.groups) {

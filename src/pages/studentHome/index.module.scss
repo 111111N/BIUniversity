@@ -11,7 +11,17 @@
 .tasks .submitted { background: $color-success; }
 .tasks .closed { background: $color-text-secondary; }
 .journalLink { display: flex; align-items: center; justify-content: flex-end; gap: 3px; min-height: 44px; margin-top: 8px; color: $color-accent-hover; text-decoration: none; font-size: 13px; }
-.reviewNotice { margin: 12px 0 0; color: $color-text-secondary; font-size: 13px; line-height: 1.5; }
+.taskSection { margin-top: 12px; border: 1px solid $color-control-border; border-radius: 12px; padding: 0 12px; background: $color-panel-muted; min-width: 0; }
+.taskSection > summary { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 0; box-sizing: border-box; list-style: none; cursor: pointer; color: $color-text-light; font-size: 13px; font-weight: 600; }
+.taskSection > summary::-webkit-details-marker { display: none; }
+.taskSection > summary::marker { content: ""; }
+.taskSection > summary > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.taskSection > summary > strong { min-width: 24px; text-align: center; color: $color-text-secondary; font-size: 12px; font-variant-numeric: tabular-nums; }
+.taskSection > summary:hover { color: $color-link; }
+.taskSection > summary:focus-visible { outline: 2px solid $color-accent-primary; outline-offset: 4px; border-radius: 6px; }
+.sectionChevron { flex-shrink: 0; }
+.taskSection[open] .sectionChevron { transform: rotate(180deg); }
+.sectionDescription { margin: 4px 0 12px; color: $color-text-secondary; font-size: 13px; line-height: 1.6; }
 .summary { grid-column: 1 / -1; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; margin: 0; }
 .metric { min-width: 0; padding-left: 20px; border-left: 1px solid $color-border; }

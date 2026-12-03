@@ -1,6 +1,8 @@
 import type { SavedAssignment, SavedSubmission } from "./assignmentStorage";
 import { checkBackupAbort } from "./localBackup";
 import { inspectArchivedScheduleHref } from "./backupScheduleNotificationTargets";
+import { isCanonicalBackupInstant } from "./backupHistoryTime";
+import { createBackupInspectionWork } from "./backupIssueCollector";
 
 export interface ArchivedNotificationTargets {
   assignments?: readonly SavedAssignment[];
@@ -65,15 +67,30 @@ const parseAreaTarget = (href: string): AcademicArea | "outside" | "ambiguous" =
 };
 
 /** Index only decoded archive lists; a matching target is not evidence of recipient authorization. */
-export const createArchivedNotificationTargetCheck = async (sources: ArchivedNotificationTargets = {}, signal?: AbortSignal) => {
+export const createArchivedNotificationTargetCheck = async (sources: ArchivedNotificationTargets = {}, signal?: AbortSignal, work = createBackupInspectionWork("уведомлений и их учебных целей", signal)) => {
   const assignments = new Map<string, SavedAssignment>(); const submissions = new Map<string, SavedSubmission>();
-  const stats = { targets: 0, matched: 0, unresolved: 0, outside: 0 }; let count = 0;
+  const stats = { targets: 0, matched: 0, unresolved: 0, outside: 0 };
   const areas = { targets: 0, matched: 0, unresolved: 0 };
   const schedule = { targets: 0, readable: 0, unresolved: 0 };
-  const step = async () => { if (++count % 128 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0)); checkBackupAbort(signal); };
+  const chronology = { checked: 0, conflicts: 0, unresolved: 0 };
   checkBackupAbort(signal);
-  for (const assignment of sources.assignments ?? []) { await step(); assignments.set(assignment.id, assignment); }
-  for (const submission of sources.submissions ?? []) { await step(); submissions.set(submission.id, submission); }
+  try {
+    work.assertRecords((sources.assignments?.length ?? 0) + (sources.submissions?.length ?? 0));
+    for (const assignment of sources.assignments ?? []) {
+      await work.step(); work.addText(assignment.id);
+      if (assignments.has(assignment.id)) throw new Error("В учебных целях уведомлений повторяются ID заданий. Частичный результат не создан.");
+      assignments.set(assignment.id, assignment);
+    }
+    for (const submission of sources.submissions ?? []) {
+      await work.step(); work.addText(submission.id);
+      if (submissions.has(submission.id)) throw new Error("В учебных целях уведомлений повторяются ID ответов. Частичный результат не создан.");
+      submissions.set(submission.id, submission);
+    }
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    console.error("Не удалось построить ограниченный индекс учебных целей уведомлений архива:", error);
+    throw error;
+  }
   const inspectArea = (target: AcademicArea, finding: Finding) => {
     if (!sources.subjectIds || (target.groupId !== undefined && !sources.groupIds)) {
       finding("review", "unchecked-notification-target-catalogs", "Учебная область цели не проверена по каталогам: нужные дисциплины или группы отсутствуют либо не читаются в архиве. Текущие и встроенные определения не подставлялись."); return false;
@@ -83,8 +100,16 @@ export const createArchivedNotificationTargetCheck = async (sources: ArchivedNot
     }
     return true;
   };
-  const inspect = (href: string, finding: Finding) => {
-    checkBackupAbort(signal); const target = parseTarget(href);
+  const inspect = (href: string, finding: Finding, createdAt?: string) => {
+    checkBackupAbort(signal); work.check(); work.addText(href);
+    // Charge query parts before parsers whose URI-error handling must not swallow a work-limit error.
+    const queryStart = href.indexOf("?"), hashStart = href.indexOf("#");
+    const end = hashStart < 0 ? href.length : hashStart;
+    if (queryStart >= 0 && queryStart < end) {
+      work.check();
+      for (let index = queryStart + 1; index < end; index++) if (href[index] === "&") work.check();
+    }
+    const target = parseTarget(href);
     if (target === "outside") {
       const scheduleTarget = inspectArchivedScheduleHref(href);
       if (scheduleTarget !== "outside") {
@@ -116,21 +141,34 @@ export const createArchivedNotificationTargetCheck = async (sources: ArchivedNot
     }
     let matched = true;
     const note = (level: "error" | "review", code: string, message: string) => { matched = false; finding(level, code, message); };
+    const checkCreation = (value: string | undefined, kind: "assignment" | "submission") => {
+      if (createdAt === undefined) return;
+      const label = kind === "assignment" ? "создания задания" : "первой отправки ответа";
+      if (!value || !isCanonicalBackupInstant(value) || !isCanonicalBackupInstant(createdAt)) {
+        chronology.unresolved++;
+        finding("review", `unchecked-notification-${kind}-time`, `Порядок ${label} и уведомления не подтверждён точными сохранёнными датами. Последняя правка, дата занятия и дедлайн не подставлялись.`);
+      } else if (Date.parse(createdAt) < Date.parse(value)) {
+        chronology.conflicts++;
+        finding("error", `notification-before-${kind}`, `Точная дата уведомления раньше ${label} из сохранённой ссылки. Нужно проверить исходную связь и даты; записи не изменены.`);
+      } else chronology.checked++;
+    };
     const assignment = assignments.get(target.assignmentId);
     if (!sources.assignments) note("review", "unchecked-notification-assignment", "Цель задания не проверена: список заданий отсутствует или не читается в архиве. Встроенные задания и данные браузера не подставлялись.");
     else if (!assignment) note("review", "missing-notification-assignment", "Целевое задание отсутствует в читаемом списке архива. Оно могло быть удалено после уведомления; перед восстановлением нужно решить, как сохранить такой переход. Задание по названию не подбиралось.");
     else if (!assignment.subjectId || !assignment.groupId) note("review", "legacy-notification-target-area", "У целевого задания нет сохранённого ID дисциплины или группы. Учебную область ссылки нельзя сверить по названиям; требуется отдельное решение для старой записи.");
     else if (assignment.subjectId !== target.subjectId || assignment.groupId !== target.groupId) note("error", "notification-target-area-conflict", "Учебная область ссылки уведомления расходится с сохранёнными ID дисциплины или группы целевого задания. Адрес и задание не изменялись.");
+    if (assignment) checkCreation(assignment.createdAt, "assignment");
     inspectArea(target, note);
     if (target.submissionId !== undefined) {
       const submission = submissions.get(target.submissionId);
       if (!sources.submissions) note("review", "unchecked-notification-submission", "Цель ответа не проверена: список ответов отсутствует или не читается в архиве. Другой ответ или последняя попытка не подставлялись.");
       else if (!submission) note("review", "missing-notification-submission", "Целевой ответ отсутствует в читаемом списке архива. Он мог быть удалён после уведомления; ответ того же студента или задание не используются для подбора замены.");
       else if (submission.assignmentId !== target.assignmentId) note("error", "notification-target-submission-conflict", "Сохранённый ответ из ссылки относится к другому ID задания. Совпадение имён или текста не используется; связь уведомления не исправлялась.");
+      else checkCreation(submission.sentAt, "submission");
     }
     if (matched) stats.matched++; else stats.unresolved++;
   };
   const summary = () => `Целей заданий и ответов: ${stats.targets}; сопоставлено: ${stats.matched}; не подтверждено: ${stats.unresolved}; ссылок вне этой сверки: ${stats.outside}. Учебных областей ссылок журнала: ${areas.targets}; сопоставлено: ${areas.matched}; не подтверждено: ${areas.unresolved}. Сверяются ID цели, задания ответа и учебной области, а не права получателя или доступность на дату уведомления. Наличие области в каталогах не подтверждает содержимое журнала, оценки или материалы. Общие разделы и другие типы целей не подтверждаются этой сверкой. Адреса не открывались и не изменялись.`;
-  const completeSummary = () => `${summary()} Ссылок расписания: ${schedule.targets}; формат читается: ${schedule.readable}; цель требует подтверждения: ${schedule.unresolved}. Проверка параметров не подтверждает наличие занятий, результат поиска или права получателя; текущая дата и данные браузера не подставлялись.`;
+  const completeSummary = () => `${summary()} Пар точных дат создания цели и уведомления без противоречия: ${chronology.checked}; пар с уведомлением раньше цели: ${chronology.conflicts}; пар с неподтверждёнными датами: ${chronology.unresolved}. Дата ответа берётся от первой отправки; история проверок и повторных уведомлений этим не подтверждается. Ссылок расписания: ${schedule.targets}; формат читается: ${schedule.readable}; цель требует подтверждения: ${schedule.unresolved}. Проверка параметров не подтверждает наличие занятий, результат поиска или права получателя; текущая дата и данные браузера не подставлялись.`;
   return { inspect, summary: completeSummary };
 };

@@ -27,6 +27,9 @@ export default function TodaySchedule({ date, unavailableReason, onRetry }: Prop
   const dateLabel = selectedDate.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
   const isToday = key === toLocalDateKey(now);
   const schedule = scheduleError ? [] : getPersonalSchedule(getDemoWeekSchedule(selectedDate, scheduleSource), currentUser).filter((lesson) => lesson.date === key);
+  const hasDemo = schedule.some(lesson => lesson.source === "demo");
+  const hasPublished = schedule.some(lesson => lesson.source === "published");
+  const sourceLabel = hasDemo && hasPublished ? "опубликованные занятия и демопримеры" : hasPublished ? "опубликованное расписание" : hasDemo ? "демонстрационные примеры" : "";
   let nextDate: Date | undefined;
   if (!scheduleError && !schedule.length) {
     for (let offset = 1; offset <= 14; offset++) {
@@ -41,9 +44,9 @@ export default function TodaySchedule({ date, unavailableReason, onRetry }: Prop
       <h2 ref={headingRef} tabIndex={-1}>{isToday ? "Сегодня, " : ""}{dateLabel}</h2>
       <Link to={`/schedule?date=${key}`}>Расписание<ArrowCircle hoverBackground="transparent" hoverColor="inherit" /></Link>
     </div>
-    <p className={styles.caption}>{selectedDate.toLocaleDateString("ru-RU", { weekday: "long" })} · демонстрационное расписание</p>
+    <p className={styles.caption}>{selectedDate.toLocaleDateString("ru-RU", { weekday: "long" })}{sourceLabel && ` · ${sourceLabel}`}</p>
     <div className={styles.body}>
-      {scheduleError ? <div className={styles.error} role="alert"><p>{scheduleError}</p>{onRetry && <button type="button" onClick={(event) => retryWithFocusRecovery(event.currentTarget, headingRef.current, onRetry)}>Повторить загрузку</button>}</div> : schedule.length ? <Schedule schedule={schedule} currentTime={now} fill /> : nextDate && <div className={styles.nextDay}><span>Следующий учебный день</span><Link to={`/schedule?date=${toLocalDateKey(nextDate)}`}>{nextDate.toLocaleDateString("ru-RU", { day: "numeric", month: "long" })}<ArrowCircle /></Link></div>}
+      {scheduleError ? <div className={styles.error} role="alert"><p>{scheduleError}</p>{onRetry && <button type="button" onClick={(event) => retryWithFocusRecovery(event.currentTarget, headingRef.current, onRetry)}>Повторить загрузку</button>}</div> : schedule.length ? <Schedule schedule={schedule} currentTime={now} fill /> : nextDate ? <div className={styles.nextDay}><span>Следующий учебный день</span><Link to={`/schedule?date=${toLocalDateKey(nextDate)}`}>{nextDate.toLocaleDateString("ru-RU", { day: "numeric", month: "long" })}<ArrowCircle /></Link></div> : <div className={styles.nextDay}><span>На этот день занятий нет. В ближайшие две недели пары не найдены.</span><Link to={`/schedule?date=${key}`}>Открыть расписание<ArrowCircle /></Link></div>}
     </div>
   </section>;
 }

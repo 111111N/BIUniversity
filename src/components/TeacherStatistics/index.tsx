@@ -3,9 +3,9 @@ import { Link, useSearchParams } from "react-router-dom";
 import ProfileLink from "../ProfileLink";
 import { readAnalyticsNavigation, updateAnalyticsNavigation } from "../../domain/analyticsNavigation";
 import { getAcademicGroup, getAcademicSubjectDefinition, getJournalHrefById } from "../../data/academicCatalog";
-import { getAssignments, getSubmissions } from "../../data/assignmentStore";
+import { readAssignmentState } from "../../data/assignmentData";
 import { readAnalyticsJournals } from "../../data/teacherAnalytics";
-import { useDashboardUpdate } from "../../data/studentDashboard";
+import { useDashboardRefresh } from "../../data/studentDashboard";
 import { calculateTeacherAnalytics, getAnalyticsRange } from "../../domain/teacherAnalytics";
 import { formatDashboardValue } from "../../domain/dashboard";
 import { formatCount } from "../../domain/formatCount";
@@ -48,7 +48,7 @@ const formatWeek = (range: { start: Date; end: Date }) => `${dateFormat.format(r
 
 const TeacherStatistics = () => {
   const { currentUser } = useRole();
-  const now = useDashboardUpdate();
+  const { now, refresh } = useDashboardRefresh();
   const [params, setParams] = useSearchParams();
   const { subjectId, groupId, period, selectedWeek, selectedGrade, drillWeek, showAllRisks, attendanceSort, gradeSort } = readAnalyticsNavigation(params, currentUser.memberships, now);
   const updateFilters = (changes: Record<string, string | null>) => {
@@ -67,14 +67,15 @@ const TeacherStatistics = () => {
   const selected = selectedGrade;
   const rangeStart = range.start.getTime(), rangeEnd = range.end.getTime();
   const baseStart = baseRange.start.getTime(), baseEnd = baseRange.end.getTime();
-  const { gradeContext, trend, assignments, submissions } = useMemo(() => {
-    const assignments = getAssignments(), submissions = getSubmissions();
+  const { gradeContext, trend, assignments, submissions, learningError } = useMemo(() => {
+    const { assignments, submissions, error: learningError } = readAssignmentState();
     const scopedRange = { start: new Date(rangeStart), end: new Date(rangeEnd) };
     const gradeContext = calculateTeacherAnalytics(scopedJournals, assignments, submissions, scopedRange);
     return {
       gradeContext,
       assignments,
       submissions,
+      learningError,
       trend: calculateTeacherAnalytics(scopedJournals, assignments, submissions, { start: new Date(baseStart), end: new Date(baseEnd) }, undefined, period === "week" ? "day" : "week").trend,
     };
   }, [scopedJournals, rangeStart, rangeEnd, baseStart, baseEnd, period]);
@@ -84,7 +85,7 @@ const TeacherStatistics = () => {
   ), [selected, gradeContext, scopedJournals, assignments, submissions, rangeStart, rangeEnd]);
   const attendanceGroups = [...analytics.groupMetrics].sort((a, b) => a.attendance === null ? b.attendance === null ? 0 : 1 : b.attendance === null ? -1 : attendanceSort === "asc" ? a.attendance - b.attendance : b.attendance - a.attendance);
   const gradeGroups = analytics.groupMetrics.filter((group): group is typeof group & { average: number } => group.average !== null).sort((a, b) => gradeSort === "asc" ? a.average - b.average : b.average - a.average);
-  const completion = analytics.work.expected ? analytics.work.received / analytics.work.expected * 100 : null;
+  const completion = !learningError && analytics.work.expected ? analytics.work.received / analytics.work.expected * 100 : null;
   const activeTrend = (period !== "week" ? trend.find((point) => point.date === drillWeek && point.value !== null) : undefined) ?? trend.filter((point) => point.value !== null).at(-1);
   const trendTitle = period === "week" ? "Посещаемость по дням" : "Посещаемость по неделям";
   const trendLabel = (date: string) => period === "week" ? dateFormat.format(new Date(`${date}T12:00:00`)) : formatWeek(weekRange(date, baseRange));
@@ -111,6 +112,7 @@ const TeacherStatistics = () => {
     {period === "week" && <WeekPicker value={selectedWeek} onWeekChange={(date) => { updateFilters({ week: toLocalDateKey(date), drill: null, grade: null }); }} />}
     <div className={styles.activeFilters} aria-label="Активные фильтры" aria-hidden={selected === null && !drillWeek} style={{ visibility: selected === null && !drillWeek ? "hidden" : undefined }}><span>Фильтры:</span>{selected !== null && <button type="button" onClick={() => setSelectedGrade(null)}>Оценка {GRADE_SEGMENTS[selected].grade} ×</button>}{drillWeek && <button type="button" onClick={() => setDrillWeek(null)}>{formatWeek(range)} ×</button>}<button type="button" onClick={() => { updateFilters({ grade: null, drill: null }); }}>Сбросить всё</button></div>
     {warnings.length > 0 && <p className={styles.dataWarning} role="alert">Не удалось прочитать журналы: {warnings.join(", ")}. Они исключены из расчётов; сохранённые записи не изменены.</p>}
+    {learningError && <p className={styles.dataWarning} role="alert">Задания и ответы недоступны. Выполнение работ и причины внимания по заданиям не рассчитаны; показатели журналов сохранены.</p>}
     </section>
     <section className={styles.metrics} aria-label="Ключевые показатели">
       <Card as="article"><span>Студентов</span><strong>{analytics.students}</strong><small>{formatCount(analytics.groups, ["группа", "группы", "групп"])} · {formatCount(analytics.journals, ["журнал", "журнала", "журналов"])}</small></Card>
@@ -157,9 +159,11 @@ const TeacherStatistics = () => {
         <div className={styles.riskList}>{analytics.risks.slice(0, showAllRisks ? analytics.risks.length : 4).map((student) => <div key={student.key}><span>{student.initials}</span><p><strong><ProfileLink to={`/students/${encodeURIComponent(student.id)}?groupId=${encodeURIComponent(student.groupId)}`} title="Открыть профиль студента">{student.name}</ProfileLink> <em><Link to={getJournalHrefById(student.subjectId, student.groupId)} title="Открыть журнал группы">{student.groupName}</Link></em></strong><small>{student.reasons.join(" · ")}</small></p><b className={student.level === "Средний" ? styles.medium : ""}>{student.level}</b></div>)}{!analytics.risks.length && <p className={styles.emptyRisk}>По доступным данным за этот период сигналов риска нет.</p>}</div>
       </Card>
       <Card as="section" className={`${styles.chartCard} ${styles.workCard}`} aria-label="Выполнение работ"><header><h2>Выполнение работ</h2><strong>{formatPercent(completion)}</strong></header>
+        {learningError ? <div role="alert"><p>{learningError}</p><button type="button" onClick={refresh}>Повторить чтение</button></div> : <>
         <p className={styles.chartHint}>{analytics.work.received} из {analytics.work.expected} ожидаемых ответов · заданий: {analytics.work.assignments}</p>
         <div className={styles.workProgress} role="progressbar" aria-label="Получено ответов" aria-valuemin={0} aria-valuemax={Math.max(analytics.work.expected, 1)} aria-valuenow={analytics.work.received}><i style={{ width: `${completion ?? 0}%` }} /></div>
         <div className={styles.workStats}><div><span>Первый ответ вовремя</span><strong>{analytics.work.onTime}</strong></div><div><span>На проверке</span><strong>{analytics.work.waiting}</strong></div><div><span>Без ответа после срока</span><strong>{analytics.work.overdue}</strong></div><div><span>На доработке</span><strong>{analytics.work.revision}</strong></div><div><span>Проверено</span><strong>{analytics.work.graded}</strong></div><Link to={subjectId !== "all" && groupId !== "all" ? `${getJournalHrefById(subjectId, groupId)}?tab=assignments` : "/journal"}><strong>Задания →</strong><span>{subjectId !== "all" && groupId !== "all" ? "Открыть задания группы" : "Выбрать журнал группы"}</span></Link></div>
+        </>}
       </Card>
     </div>
 

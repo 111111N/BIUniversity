@@ -4,7 +4,7 @@ import { checkBackupAbort } from "./localBackup";
 import type { ManagedScheduleSnapshot } from "./scheduleManagement";
 import type { CoherentAccountHistoryContext } from "./backupAccountHistory";
 
-type Effect = "snapshot" | "invalidate" | "none";
+type Effect = "snapshot" | "transition" | "invalidate" | "none";
 interface State { position: number; keys?: Set<string>; tieTime?: number; tied: boolean }
 const scopeKey = (subjectId: string, groupId: string) => JSON.stringify([subjectId, groupId]);
 
@@ -32,7 +32,9 @@ export async function inspectArchivedPublicationMemberships(document: AccountsDo
       const cached = effects.get(event); if (cached !== undefined) return cached;
       await work.step(); let effect: Effect = "none";
       if (event.action === "assignments-changed") effect = event.previousRole === "teacher" && event.nextRole === "teacher" ? "snapshot" : "invalidate";
-      else if (event.action === "created" || event.action === "role-changed" || event.previousMemberships !== undefined || event.nextMemberships !== undefined) effect = "invalidate";
+      else if (event.action === "created") effect = event.previousRole === null && event.previousMemberships === undefined && event.nextMemberships !== undefined ? "transition" : "invalidate";
+      else if (event.action === "role-changed") effect = event.previousMemberships !== undefined && event.nextMemberships !== undefined ? "transition" : "invalidate";
+      else if (event.previousMemberships !== undefined || event.nextMemberships !== undefined) effect = "invalidate";
       else if (event.action === "details-changed") {
         work.assertRecords(event.changes?.length ?? 0);
         if (!event.changes?.length) effect = "invalidate";
@@ -71,14 +73,15 @@ export async function inspectArchivedPublicationMemberships(document: AccountsDo
       for (const event of rows) {
         await work.step(); const effect = await effectOf(event);
         if (effect === "invalidate") known = undefined;
-        else if (effect === "snapshot") {
-          if (!event.previousMemberships || !event.nextMemberships) throw new Error("В изменении назначений отсутствует полный снимок. Частичный результат не создан.");
-          if (known && !await sameKeys(known, await keysOf(event.previousMemberships))) {
+        else if (effect === "snapshot" || effect === "transition") {
+          if (effect === "snapshot" && !event.previousMemberships || !event.nextMemberships) throw new Error("В изменении назначений отсутствует полный снимок. Частичный результат не создан.");
+          if (known && event.previousMemberships && !await sameKeys(known, await keysOf(event.previousMemberships))) {
             sealed.set(teacherId, false);
             finding("review", "inconsistent-publication-membership-snapshots", "Явные снимки общих назначений не соединяются в сохранённую цепочку. Области занятий этой учётки не выводились из противоречивого источника.", publicationId, event.id);
             return false;
           }
-          known = await keysOf(event.nextMemberships); snapshots.set(event, known);
+          known = event.nextRole === "teacher" ? await keysOf(event.nextMemberships) : undefined;
+          if (known) snapshots.set(event, known);
         }
       }
       const account = accounts.get(teacherId);
@@ -114,9 +117,9 @@ export async function inspectArchivedPublicationMemberships(document: AccountsDo
         while (state.position < rows.length && Date.parse(rows[state.position].occurredAt) < time) {
           await work.step(); const event = rows[state.position++], effect = await effectOf(event);
           if (effect === "invalidate") state.keys = undefined;
-          else if (effect === "snapshot") {
+          else if (effect === "snapshot" || effect === "transition") {
             const keys = snapshots.get(event);
-            if (!keys) throw new Error("Не найден проверенный снимок общих назначений. Частичный результат не создан.");
+            if (!keys && event.nextRole === "teacher") throw new Error("Не найден проверенный снимок общих назначений. Частичный результат не создан.");
             state.keys = keys;
           }
         }

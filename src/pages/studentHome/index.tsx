@@ -10,6 +10,7 @@ import { formatDashboardValue } from "../../domain/dashboard";
 import { formatCount } from "../../domain/formatCount";
 import { toLocalDateKey } from "../../domain/schedule";
 import StudentTaskCard from "./StudentTaskCard";
+import StudentTaskSection from "./StudentTaskSection";
 import DashboardReadError from "../../components/DashboardReadError";
 import dashboardStyles from "../home/index.module.scss";
 import styles from "./index.module.scss";
@@ -25,7 +26,7 @@ const StudentHome = () => {
   const tasksHeadingRef = useRef<HTMLHeadingElement>(null);
   const summaryHeadingRef = useRef<HTMLHeadingElement>(null);
   const dashboard = getStudentDashboard({ studentId: currentUser.id, memberships: currentUser.memberships, studentGroupId: currentUser.studentGroupId, now });
-  const activeTasks = dashboard.tasks.filter((task) => !task.completed);
+  const { actionable: activeTasks, awaitingReview, admissionClosed, graded } = dashboard.taskGroups;
 
   return <div className="pageContainer">
     <div className={dashboardStyles.dashboardGrid}>
@@ -41,8 +42,15 @@ const StudentHome = () => {
       <div className={dashboardStyles.rightColumn}>
         <Card as="section" className={dashboardStyles.focusCard} aria-labelledby={tasksHeading}>
           <div className={dashboardStyles.focusHeader}><div><span>Задания</span><h2 id={tasksHeading} ref={tasksHeadingRef} tabIndex={-1} className={dashboardStyles.cardTitle}>Что требует внимания</h2></div><strong>{dashboard.errors.assignments ? "—" : activeTasks.length}</strong></div>
-          {dashboard.errors.assignments ? <DashboardReadError messages={[dashboard.errors.assignments]} onRetry={refresh} recoveryTarget={tasksHeadingRef} /> : activeTasks.length ? <div className={`${dashboardStyles.focusList} ${styles.tasks}`}>{activeTasks.slice(0, 3).map((task) => <StudentTaskCard key={task.id} task={task} now={now} recommended={dashboard.nextAction?.href === task.href} />)}</div> : <div className={dashboardStyles.emptyState}><strong>Всё под контролем</strong><span>Актуальных заданий нет.</span></div>}
-          {(dashboard.awaitingReview ?? 0) > 0 && !dashboard.activeAssignments && <p className={styles.reviewNotice}>На проверке: {dashboard.awaitingReview}. Преподаватель сообщит результат или вернёт работу на доработку.</p>}
+          {dashboard.errors.assignments ? <DashboardReadError messages={[dashboard.errors.assignments]} onRetry={refresh} recoveryTarget={tasksHeadingRef} /> : <>
+            {activeTasks.length ? <>
+              <div className={`${dashboardStyles.focusList} ${styles.tasks}`}>{activeTasks.slice(0, 3).map((task) => <StudentTaskCard key={task.id} task={task} now={now} recommended={dashboard.nextAction?.href === task.href} />)}</div>
+              {activeTasks.length > 3 && <p className={styles.sectionDescription}>Показано 3 из {activeTasks.length} заданий для ответа. Остальные доступны в журнале.</p>}
+            </> : <div className={dashboardStyles.emptyState}><strong>{dashboard.tasks.length ? "Нет заданий для ответа" : "Всё под контролем"}</strong><span>{!dashboard.tasks.length ? "Актуальных заданий нет." : admissionClosed.length ? "Работы с завершённым приёмом доступны ниже." : awaitingReview.length ? "Ответы отправлены. Работы на проверке доступны ниже." : "Проверенные работы доступны ниже."}</span></div>}
+            <StudentTaskSection title="На проверке" description="Ответы уже отправлены. Здесь можно посмотреть свою работу и статус проверки." tasks={awaitingReview} now={now} />
+            <StudentTaskSection title="Приём завершён" description="Сейчас отправить ответ нельзя. Откройте задание, чтобы посмотреть условия и сохранённый ответ." tasks={admissionClosed} now={now} />
+            <StudentTaskSection title="Проверено" description="Проверенные работы, оценки и комментарии преподавателя." tasks={graded} now={now} />
+          </>}
           <Link className={styles.journalLink} to="/journal">В журнал<ArrowCircle hoverBackground="transparent" hoverColor="inherit" /></Link>
         </Card>
       </div>

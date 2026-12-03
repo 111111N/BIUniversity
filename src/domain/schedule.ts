@@ -1,3 +1,5 @@
+import { academicLessonInstant } from "./academicTime";
+
 export interface TimeSlot {
   start: number;
   end: number;
@@ -18,8 +20,8 @@ export const getWeekStart = (date: Date) => {
 };
 
 export const getLessonStatus = (lesson: { date: string; startTime: string; endTime: string }, now: Date) => {
-  const start = new Date(`${lesson.date}T${lesson.startTime}:00`).getTime();
-  const end = new Date(`${lesson.date}T${lesson.endTime}:00`).getTime();
+  const start = academicLessonInstant(lesson.date, lesson.startTime);
+  const end = academicLessonInstant(lesson.date, lesson.endTime);
   if (now.getTime() >= end) return { state: "past", label: "Завершено" };
   if (now.getTime() >= start) return { state: "now", label: "Сейчас" };
   const minutes = Math.ceil((start - now.getTime()) / 60000);

@@ -12,6 +12,7 @@ import { CurriculumReadOnlyRows, CurriculumRowsSummary } from "./CurriculumRows"
 import CurriculumHistory from "./CurriculumHistory";
 import styles from "./index.module.scss";
 import GroupCalendarLink from "./GroupCalendarLink";
+import GroupPreparation from "./GroupPreparation";
 
 interface Editor { context: CurriculumContext; groupRevision: number; bindingRevision: number; planId: string; periods: Array<{ semester: number; termId: string }>; baseline: string }
 export default function GroupCurriculum({ actorId, groupId }: { actorId: string; groupId: string }) {
@@ -55,7 +56,7 @@ export default function GroupCurriculum({ actorId, groupId }: { actorId: string;
     finally { pending.current = false; setBusy(false); }
   };
   const termOptions = [{ value: "", label: "Пока не назначен" }, ...(snapshot?.terms ?? []).map(term => ({ value: term.id, label: `${snapshot?.years.find(year => year.id === term.yearId)?.name ?? ""} · ${term.name} (${term.startsOn} — ${term.endsOn})` }))];
-  return <Card className={styles.card}><div className={styles.actions}><h2>Учебный план группы</h2><Link to="/admin/curricula">Все планы</Link><GroupCalendarLink groupId={groupId} />{!editor && <button type="button" disabled={!snapshot || source.loading || Boolean(source.error) || !group || group.status === "archived"} onClick={open}>{binding ? "Изменить назначение" : "Назначить план"}</button>}</div>
+  return <><GroupPreparation actorId={actorId} groupId={groupId} curriculum={snapshot} loading={source.loading} error={source.error} onRefresh={source.refresh} /><Card id="group-curriculum" tabIndex={-1} className={styles.card}><div className={styles.actions}><h2>Учебный план группы</h2><Link to="/admin/curricula">Все планы</Link><GroupCalendarLink groupId={groupId} />{!editor && <button type="button" disabled={!snapshot || source.loading || Boolean(source.error) || !group || group.status === "archived"} onClick={open}>{binding ? "Изменить назначение" : "Назначить план"}</button>}</div>
     {source.loading && <p role="status">Загрузка учебного плана…</p>}
     {source.error && <p role="alert" className={styles.error}>{source.error} <button type="button" onClick={source.refresh}>Повторить</button></p>}
     {error && <p role="alert" className={styles.error}>{error}</p>}{message && <p role="status">{message}</p>}
@@ -72,5 +73,5 @@ export default function GroupCurriculum({ actorId, groupId }: { actorId: string;
       <details><summary>Дисциплины и часы</summary><CurriculumReadOnlyRows entries={plan.entries} /></details>
     </> : snapshot && !source.loading && <p className={styles.note}>Учебный план пока не назначен.</p>}
     {binding && snapshot && <CurriculumHistory context={snapshot.context} entity="binding" id={groupId} />}
-  </Card>;
+  </Card></>;
 }

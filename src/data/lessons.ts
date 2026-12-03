@@ -2,6 +2,7 @@ import type { AcademicLesson, LessonType } from "../domain/academic";
 import { readManagedScheduleState } from "./managedScheduleStore";
 import { DEMO_GROUPS, DEMO_SUBJECTS } from "./academicCatalog";
 import type { ManagedScheduleSnapshot } from "../domain/scheduleManagement";
+import { academicLessonInstant } from "../domain/academicTime";
 
 const initialLessonTemplates: Array<{ date: string; startsAt: string; type: LessonType; topic: string; room: string }> = [
   { date: "2026-09-04", startsAt: "10:10", type: "lecture", topic: "Введение в дисциплину", room: "305" },
@@ -44,7 +45,7 @@ export const createSubjectLessons = (subjectId: string, groupId: string, now = D
       subjectId, groupId, semesterId: "2026-fall", date, startsAt: slot.startsAt, type: slot.type,
       topic: `${weeklyTopics[week % weeklyTopics.length]} · ${slot.type === "lecture" ? "теория" : slot.type === "practice" ? "решение задач" : "исследование"}`,
       room: slot.room,
-      state: new Date(`${date}T${slot.startsAt}`).getTime() + 90 * 60_000 <= now ? "completed" : "scheduled",
+      state: academicLessonInstant(date, slot.startsAt) + 90 * 60_000 <= now ? "completed" : "scheduled",
     }];
   }));
   // Legacy demo lessons and their marks keep their identities. Managed lessons have
@@ -55,7 +56,7 @@ export const createSubjectLessons = (subjectId: string, groupId: string, now = D
       id: lesson.id, subjectId, groupId, semesterId: `${lesson.date.slice(0, 4)}-${Number(lesson.date.slice(5, 7)) >= 8 ? "fall" : "spring"}`,
       date: lesson.date, startsAt: lesson.startsAt, type: lesson.type, room: lesson.roomBuilding ? `${lesson.roomBuilding} · ${lesson.room}` : lesson.room,
       topic: "Занятие из опубликованного расписания",
-      state: lesson.journalState !== "active" ? lesson.journalState : new Date(`${lesson.date}T${lesson.endsAt}`).getTime() <= now ? "completed" : "scheduled",
+      state: lesson.journalState !== "active" ? lesson.journalState : academicLessonInstant(lesson.date, lesson.endsAt) <= now ? "completed" : "scheduled",
     }));
   return [...initial, ...additional, ...managed].sort((a, b) => a.date.localeCompare(b.date) || a.startsAt.localeCompare(b.startsAt) || a.id.localeCompare(b.id));
 };

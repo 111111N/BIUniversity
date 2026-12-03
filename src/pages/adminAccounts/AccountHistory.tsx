@@ -8,7 +8,7 @@ import styles from "./AccountHistory.module.scss";
 
 const labels: Record<AccountChange["action"], string> = { created: "Учётная запись создана", "role-changed": "Изменён тип", "assignments-changed": "Изменены назначения", "details-changed": "Обновлены данные", "status-changed": "Изменён доступ", "student-number-issued": "Выдан номер зачетки" };
 const fields: Record<string, string> = { name: "Имя", login: "Логин", email: "Почта", group: "Группа", status: "Статус", studentNumber: "Номер зачетки", admissionDate: "Дата зачисления", enrollmentStatus: "Состояние обучения" };
-const display = (field: string, value: string) => field === "enrollmentStatus" && isStudentEnrollmentStatus(value) ? STUDENT_ENROLLMENT_LABELS[value] : field === "status" ? value === "blocked" ? "Заблокирована" : "Активна" : field === "group" ? value.split(", ").map((id) => getAcademicGroup(id)?.name ?? id).join(", ") : value || "Не указано";
+const display = (field: string, value: string) => field === "enrollmentStatus" && isStudentEnrollmentStatus(value) ? STUDENT_ENROLLMENT_LABELS[value] : field === "status" ? value === "blocked" ? "Заблокирована" : value === "active" ? "Активна" : value || "Не указано" : field === "group" ? value.split(", ").map((id) => getAcademicGroup(id)?.name ?? id).join(", ") : value || "Не указано";
 
 interface Props { accountId: string; entries: AccountChange[]; accounts: { id: string; name: string }[]; createdAt?: string; requestedPage: string | null; unavailable: boolean; onPage(page: number): void }
 export default function AccountHistory({ accountId, entries, accounts, createdAt, requestedPage, unavailable, onPage }: Props) {

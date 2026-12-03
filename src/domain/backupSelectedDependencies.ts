@@ -14,7 +14,7 @@ import type { BackupDocumentIssue } from "./localBackupDocuments";
 import { addBackupText, BACKUP_LIMITS, checkBackupAbort, createBackupBudget, encodeBackupValue } from "./localBackup";
 import { canonicalBackupValue } from "./localBackupValidation";
 import { inspectArchivedGroupCalendars } from "./backupGroupCalendars";
-import { inspectArchivedTeachingAssignments } from "./backupTeachingAssignments";
+import { hasArchivedTeachingReferences, inspectArchivedTeachingAssignments } from "./backupTeachingAssignments";
 import { inspectArchivedScheduleTemplates } from "./backupScheduleTemplates";
 import type { SelectedBaseDocuments } from "./backupBaseSelection";
 import { inspectSelectedBaseDependencies } from "./backupSelectedBaseDependencies";
@@ -81,7 +81,9 @@ export async function inspectSelectedBackupDependencies(archive: BackupRecordEnt
   const assessments = selected.get(ASSESSMENTS_STORAGE_KEY) as AssessmentDocument | undefined;
   if (preferences) for (const finding of (await inspectBackupSettings(preferences, accounts.document?.accounts, signal)).issues) issue(finding);
   const accountHistory = accounts.document && await indexArchivedAccountHistory(accounts.document.history, signal);
-  await inspectSelectedBaseDependencies({ accounts: accounts.document, groups: groups.document, subjects: subjects.document, schedule: schedule.document, rooms, assessments, accountHistory }, checkedAt, issue, signal);
+  const { resolveArchivedAccountCreations } = await import("./backupAccountCreations");
+  const accountCreations = accounts.document && await resolveArchivedAccountCreations(accounts.document, signal, accountHistory);
+  await inspectSelectedBaseDependencies({ accounts: accounts.document, groups: groups.document, subjects: subjects.document, schedule: schedule.document, rooms, assessments, accountHistory, accountCreations }, checkedAt, issue, signal);
   if (accounts.document) {
     checkBackupAbort(signal);
     const { inspectArchivedPersonExternalHistory } = await import("./backupPersonExternalHistory");
@@ -133,7 +135,7 @@ export async function inspectSelectedBackupDependencies(archive: BackupRecordEnt
     const { inspectArchivedTeachingPublications } = await import("./backupTeachingPublications");
     for (const finding of (await inspectArchivedTeachingPublications(teaching, schedule.document, periods, checkedAt, signal)).issues) issue(finding);
   }
-  else if (schedule.document && [...schedule.document.published.flatMap(week => week.lessons), ...schedule.document.journal, ...(schedule.document.publications?.flatMap(version => version.week.lessons) ?? [])].some(lesson => lesson.teachingAssignmentId)) issue({ kind: "teachingAssignments", level: "error", code: "missing-selected-teaching-source", message: "Расписание ссылается на версии назначений, но выбранный источник назначений отсутствует или не согласован со своей историей." });
+  else if (schedule.document && await hasArchivedTeachingReferences(schedule.document, signal)) issue({ kind: "teachingAssignments", level: "error", code: "missing-selected-teaching-source", message: "Расписание ссылается на версии назначений, но выбранный источник назначений отсутствует или не согласован со своей историей." });
   if (rooms || schedule.document) {
     checkBackupAbort(signal);
     const { inspectArchivedRooms } = await import("./backupRooms");
@@ -142,11 +144,11 @@ export async function inspectSelectedBackupDependencies(archive: BackupRecordEnt
   if (templates) for (const finding of await inspectArchivedScheduleTemplates(templates, { accountIds, schedule: schedule.document }, checkedAt, signal)) issue(finding);
   checkBackupAbort(signal);
   const { inspectArchivedActorChronology } = await import("./backupActorChronology");
-  for (const finding of (await inspectArchivedActorChronology({ accounts: accounts.document, groups: groups.document, subjects: subjects.document, periods, directories, curricula, calendars, teaching, rooms, schedule: schedule.document, templates }, checkedAt, signal)).issues) issue(finding);
+  for (const finding of (await inspectArchivedActorChronology({ accounts: accounts.document, groups: groups.document, subjects: subjects.document, periods, directories, curricula, calendars, teaching, rooms, schedule: schedule.document, templates }, checkedAt, signal, accountCreations)).issues) issue(finding);
   if (accounts.document) {
     checkBackupAbort(signal);
     const { inspectArchivedAccountRoleHistory } = await import("./backupAccountRoleHistory");
-    for (const finding of (await inspectArchivedAccountRoleHistory(accounts.document, checkedAt, signal, accountHistory, schedule.document, { accounts: accounts.document, groups: groups.document, subjects: subjects.document, periods, directories, curricula, calendars, teaching, rooms, schedule: schedule.document, templates })).issues) issue(finding);
+    for (const finding of (await inspectArchivedAccountRoleHistory(accounts.document, checkedAt, signal, accountHistory, schedule.document, { accounts: accounts.document, groups: groups.document, subjects: subjects.document, periods, directories, curricula, calendars, teaching, rooms, schedule: schedule.document, templates }, accountCreations)).issues) issue(finding);
   }
   checkBackupAbort(signal);
   return { scope: "selected-document-dependencies", status: issues.length ? "blocked" : "checks-complete", checkedAt, issues, counts: { errors: issues.filter(row => row.level === "error").length, unconfirmed: issues.filter(row => row.level === "review").length } };

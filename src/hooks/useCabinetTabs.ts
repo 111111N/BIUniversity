@@ -7,7 +7,7 @@ const useCabinetTabs = (student = false) => {
     ...(student ? [{ value: "record-book", label: "Зачётка" }, { value: "group", label: "Моя группа" }] : []),
     { value: "study-plan", label: "Учебный план" },
     { value: "files", label: "Мои файлы" },
-    { value: "settings", label: "Настройки" },
+    { value: "settings", label: student ? "Напоминания · недоступно" : "Настройки" },
   ];
   const requested = params.get("tab");
   const activeTab = items.find((item) => item.value === requested)?.value ?? "overview";

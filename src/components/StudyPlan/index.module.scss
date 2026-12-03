@@ -34,10 +34,13 @@
 .actions { width: 44px; text-align: right; }
 .actions span { display: inline-block; padding: 6px 8px; border: 1px solid $color-border; border-radius: 6px; background: $color-dark-tertiary; color: $color-text-secondary; font-size: readability.$caption; font-weight: 800; cursor: help; }
 .note { margin: 12px 0 0; color: $color-text-secondary; font-size: readability.$caption; }
+.header > :last-child { min-width: 180px; max-width: 300px; }
+.tableWrap table { min-width: 1440px; }
 
 @media (max-width: 760px) {
   .plan { padding: 18px; }
   .header { flex-direction: column; }
+  .header > :last-child { max-width: none; width: 100%; min-width: 0; }
   .semesters { width: 100%; box-sizing: border-box; }
   .summary { grid-template-columns: repeat(2, 1fr); }
   .tableWrap { overflow: visible; border: 0; }

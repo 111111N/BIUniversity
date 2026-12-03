@@ -8,9 +8,10 @@ import { inspectArchivedPublicationAccess } from "./backupPublicationAccess";
 import { inspectArchivedAdministrativeAccess } from "./backupAdministrativeAccess";
 import type { ArchivedAuthorSources } from "./backupActorChronology";
 import { isCanonicalBackupInstant } from "./backupHistoryTime";
+import { resolveArchivedAccountCreations, type ArchivedAccountCreations } from "./backupAccountCreations";
 
 /** Internal audit consistency only; a coherent role chain never grants historical authority. */
-export async function inspectArchivedAccountRoleHistory(document: AccountsDocument, completedAt: string, signal?: AbortSignal, index?: ArchivedAccountHistoryIndex, schedule?: ManagedScheduleSnapshot, administrativeSources?: ArchivedAuthorSources) {
+export async function inspectArchivedAccountRoleHistory(document: AccountsDocument, completedAt: string, signal?: AbortSignal, index?: ArchivedAccountHistoryIndex, schedule?: ManagedScheduleSnapshot, administrativeSources?: ArchivedAuthorSources, prepared?: ArchivedAccountCreations) {
   const { issues, add } = createBackupIssueCollector("цепочкам ролей учёток"), work = createBackupInspectionWork("цепочек ролей учёток", signal);
   const finding = (level: "error" | "review", code: string, message: string, accountId: string, eventId?: string) => add({ kind: "accounts", level, code, message, referenceId: accountId, ...(eventId === undefined ? {} : { recordId: eventId }) });
   try {
@@ -18,6 +19,7 @@ export async function inspectArchivedAccountRoleHistory(document: AccountsDocume
     const cutoff = Date.parse(completedAt);
     if (!Number.isFinite(cutoff) || !isCanonicalBackupInstant(completedAt)) throw new Error("Не определена точная граница проверки цепочек ролей учёток.");
     const historyIndex = await resolveArchivedAccountHistory(document.history, signal, index), byAccount = new Map<string, AccountChange[]>();
+    const creationsIndex = await resolveArchivedAccountCreations(document, signal, historyIndex, prepared);
     const accountIds = new Set<string>();
     for (const account of document.accounts) { await work.step(); work.addText(account.id); accountIds.add(account.id); }
     for (const event of document.history) {
@@ -40,11 +42,11 @@ export async function inspectArchivedAccountRoleHistory(document: AccountsDocume
         if (time < previousTime) chronological = false;
         previousTime = time;
       }
-      const first = rows[0], createdAt = Date.parse(account.createdAt ?? "");
-      const anchoredSource = creations === 1 && first.action === "created" && first.previousRole === null && first.importBatchId === undefined && Number.isFinite(createdAt) && isCanonicalBackupInstant(account.createdAt ?? "") && createdAt === Date.parse(first.occurredAt) && unique && chronological && precise && account.revision === rows.length;
+      const first = rows[0];
+      const anchoredSource = creations === 1 && creationsIndex.anchors.get(account.id)?.event === first && unique && chronological && precise && account.revision === rows.length;
       const level = anchoredSource ? "error" : "review";
       if (!anchoredSource) finding("review", "unconfirmed-account-role-history-anchor", "Начало, точность времени, ревизия, уникальность или порядок аудита не подтверждают полную цепочку роли от создания учётки. Пропущенные события и начальная роль не достраивались.", account.id);
-      let previousRole: UserRole | undefined, valid = true; previousTime = -Infinity;
+      let previousRole: UserRole | undefined, previousRevision: number | undefined, valid = true; previousTime = -Infinity;
       for (const [position, event] of rows.entries()) {
         await work.step(); checked++; const time = Date.parse(event.occurredAt);
         const exactTime = isCanonicalBackupInstant(event.occurredAt);
@@ -62,9 +64,17 @@ export async function inspectArchivedAccountRoleHistory(document: AccountsDocume
         }
         previousTime = time;
         if (historyIndex.idCounts.get(event.id) !== 1) {
-          valid = false; previousRole = undefined;
+          valid = false; previousRole = undefined; previousRevision = undefined;
           finding("review", "ambiguous-account-role-audit-id", "ID записи аудита повторяется. Переход роли по неоднозначной записи не использован для соединения цепочки.", account.id, event.id);
           continue;
+        }
+        if (event.accountRevisionAfter !== undefined && event.action === "created" && event.accountRevisionAfter !== 1) {
+          valid = false; contradictions++;
+          finding(level, "account-creation-explicit-revision-conflict", "Явная ревизия события создания расходится с начальной ревизией 1 действующего создания учётки. Значение не вычислялось из позиции строки и не исправлялось.", account.id, event.id);
+        }
+        if (previousRevision !== undefined && event.accountRevisionAfter !== undefined && event.accountRevisionAfter !== previousRevision + 1) {
+          valid = false; contradictions++;
+          finding(level, "account-explicit-revision-chain-conflict", "Две соседние явные ревизии аудита не соединяются одним повышением действующей операции. Неизвестные или пропущенные значения не достраивались.", account.id, event.id);
         }
         if (event.action === "created") {
           if (position > 0 || event.previousRole !== null) {
@@ -82,6 +92,12 @@ export async function inspectArchivedAccountRoleHistory(document: AccountsDocume
           }
         }
         previousRole = event.nextRole;
+        // A missing explicit value breaks this comparison; no counter is carried across an unknown row.
+        previousRevision = event.accountRevisionAfter;
+      }
+      if (previousRevision !== undefined && previousRevision !== account.revision) {
+        valid = false; contradictions++;
+        finding(level, "account-explicit-revision-tail-conflict", "Последняя однозначная явная ревизия аудита расходится с текущей ревизией учётки. Недостающий переход и его значение не добавлялись.", account.id, rows[rows.length - 1].id);
       }
       if (previousRole !== undefined && previousRole !== account.role) {
         valid = false; contradictions++;
@@ -89,7 +105,7 @@ export async function inspectArchivedAccountRoleHistory(document: AccountsDocume
       }
       if (anchoredSource && valid) { anchored++; coherentAccounts.add(account.id); } else unconfirmed++;
     }
-    const summary = `Цепочки ролей: согласованных от явного создания ${anchored}; неподтверждённых учёток ${unconfirmed}; просмотренных событий ${checked}; несовпадений переходов/карточек ${contradictions}; событий после границы ${future}; нестандартных дат ${uncertainDates}. Это внутренняя согласованность аудита, а не подтверждение полномочий.`;
+    const summary = `Цепочки ролей: согласованных от явного создания ${anchored}; неподтверждённых учёток ${unconfirmed}; просмотренных событий ${checked}; несовпадений ролей/явных ревизий/карточек ${contradictions}; событий после границы ${future}; нестандартных дат ${uncertainDates}. Это внутренняя согласованность аудита, а не подтверждение полномочий.`;
     add({ kind: "accounts", level: "review", code: "unconfirmed-account-role-authority", message: `${summary} Статус входа, общие назначения и права конкретного исторического действия проверяются отдельно; текущая роль не даёт разрешения восстановления.` });
     const memberships = await inspectArchivedPublicationMemberships(document, schedule, { source: document, coherentAccounts, histories: byAccount }, completedAt, signal);
     for (const finding of memberships.issues) add(finding);
@@ -97,8 +113,11 @@ export async function inspectArchivedAccountRoleHistory(document: AccountsDocume
     for (const finding of access.issues) add(finding);
     const administrative = administrativeSources && await inspectArchivedAdministrativeAccess(document, administrativeSources, { source: document, coherentAccounts, histories: byAccount }, completedAt, signal);
     for (const finding of administrative?.issues ?? []) add(finding);
+    const { inspectArchivedEducationAuditRevisions } = await import("./backupEducationAuditRevisions");
+    const educationRevisions = await inspectArchivedEducationAuditRevisions(document, signal, historyIndex);
+    for (const finding of educationRevisions.issues) add(finding);
     checkBackupAbort(signal);
-    return { issues, summary: `${summary} ${memberships.summary} ${access.summary}${administrative ? ` ${administrative.summary}` : ""}` };
+    return { issues, summary: `${summary} ${memberships.summary} ${access.summary}${administrative ? ` ${administrative.summary}` : ""}${educationRevisions.summary ? ` ${educationRevisions.summary}` : ""}` };
   } catch (error) {
     if (!(error instanceof Error && error.name === "AbortError")) console.error("Не удалось проверить сохранённые цепочки ролей учётных записей:", error);
     throw error;

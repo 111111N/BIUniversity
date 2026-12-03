@@ -13,9 +13,11 @@ import { useDashboardUpdate } from "../../data/studentDashboard";
 import styles from "../cabinet/index.module.scss";
 import { getStudentGroupId } from "../../domain/accounts";
 import StudentRecordBook from "../../components/StudentRecordBook";
+import useStudentCurriculum from "../../hooks/useStudentCurriculum";
 
 const StudentCabinet = () => {
   const { currentUser } = useRole();
+  const curriculum = useStudentCurriculum(currentUser.id);
   useDashboardUpdate();
   const groupId = getStudentGroupId(currentUser);
   const group = getAcademicGroup(groupId);
@@ -35,7 +37,7 @@ const StudentCabinet = () => {
             <div><span>Курс</span><strong>{group ? `${group.course} курс` : "Не указано"}</strong></div>
             <div><span>Номер зачетки</span><strong>{currentUser.studentRecord?.number ?? "Не выдан"}</strong></div>
             <div><span>Учебный корпус</span><strong>{currentUser.studentRecord ? `Корпус ${currentUser.studentRecord.campus}` : "Не указан"}</strong></div>
-            <div><span>Форма обучения</span><strong>Не указано</strong></div>
+            <div><span>Форма обучения</span><strong>{curriculum.error ? "Данные недоступны" : curriculum.plan?.form.name ?? "Не назначена"}</strong></div>
           </div>
         </section>
       </div>

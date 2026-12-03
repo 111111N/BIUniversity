@@ -3,7 +3,7 @@ import { assertCompleteBackupRecordComparison, BackupRecordDecodeError, compareB
 
 const FIELDS = ["personId", "name", "login", "role", "status", "email", "scheduleName", "memberships", "studentGroupId", "enrollmentStatus", "studentRecord", "revision", "createdAt", "updatedAt"] as const;
 export type AccountComparedField = typeof FIELDS[number] | "other";
-const HISTORY_FIELDS = ["accountId", "actorId", "occurredAt", "action", "previousRole", "nextRole", "previousMemberships", "nextMemberships", "changes", "importBatchId", "studentOperationBatchId", "educationEventId"] as const;
+const HISTORY_FIELDS = ["accountId", "actorId", "occurredAt", "action", "previousRole", "nextRole", "previousMemberships", "nextMemberships", "changes", "importBatchId", "studentOperationBatchId", "educationEventId", "accountRevisionAfter"] as const;
 export type AccountHistoryComparedField = typeof HISTORY_FIELDS[number] | "other";
 const EDUCATION_FIELDS = ["accountId", "actorId", "registeredAt", "accountRevisionAfter", "kind", "effectiveDate", "basis", "documentNumber", "documentDate", "before", "after", "auditId", "batchId"] as const;
 export type EducationComparedField = typeof EDUCATION_FIELDS[number] | "other";

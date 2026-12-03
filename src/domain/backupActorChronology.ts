@@ -13,6 +13,8 @@ import type { BackupDocumentKind } from "./localBackupDocuments";
 import { createBackupInspectionWork, createBackupIssueCollector } from "./backupIssueCollector";
 import { checkBackupAbort } from "./localBackup";
 import { isCanonicalBackupInstant } from "./backupHistoryTime";
+import { resolveArchivedAccountCreations, type ArchivedAccountCreations } from "./backupAccountCreations";
+import { archivedEducationEvents, archivedStudentReceiptEvents } from "./backupAccountActionEvents";
 
 export interface ArchivedAuthorSources {
   accounts?: AccountsDocument; groups?: GroupCatalogDocument; subjects?: SubjectCatalogDocument;
@@ -22,12 +24,9 @@ export interface ArchivedAuthorSources {
 }
 interface AuthoredEvent { id: string; actorId: string; occurredAt: string }
 interface History { kind: BackupDocumentKind; tag: string; events: Iterable<AuthoredEvent> }
-function* educationHistory(document: AccountsDocument | undefined): Iterable<AuthoredEvent> {
-  for (const event of document?.educationEvents ?? []) yield { id: event.id, actorId: event.actorId, occurredAt: event.registeredAt };
-}
 
 /** A unique matching creation audit anchors existence, never historical roles or permissions. */
-export async function inspectArchivedActorChronology(sources: ArchivedAuthorSources, completedAt: string, signal?: AbortSignal) {
+export async function inspectArchivedActorChronology(sources: ArchivedAuthorSources, completedAt: string, signal?: AbortSignal, prepared?: ArchivedAccountCreations) {
   const { issues, add } = createBackupIssueCollector("хронологии существования авторов"), work = createBackupInspectionWork("хронологии авторов", signal);
   const finding = (kind: BackupDocumentKind, level: "error" | "review", code: string, message: string, recordId?: string, referenceId?: string) => add({ kind, level, code, message, ...(recordId === undefined ? {} : { recordId }), ...(referenceId === undefined ? {} : { referenceId }) });
   try {
@@ -36,26 +35,15 @@ export async function inspectArchivedActorChronology(sources: ArchivedAuthorSour
     if (!Number.isFinite(cutoff) || !isCanonicalBackupInstant(completedAt)) throw new Error("Не определена точная граница сверки существования авторов исторических действий.");
     const accounts = sources.accounts;
     work.assertRecords(accounts?.accounts.length ?? 0); work.assertRecords(accounts?.history.length ?? 0);
-    const creations = new Map<string, { count: number; first: AccountsDocument["history"][number] }>(), auditIds = new Map<string, number>(), anchors = new Map<string, number>();
-    for (const event of accounts?.history ?? []) {
-      await work.step();
-      if (!auditIds.has(event.id)) work.addText(event.id);
-      auditIds.set(event.id, (auditIds.get(event.id) ?? 0) + 1);
-      if (event.action !== "created") continue;
-      const current = creations.get(event.accountId);
-      if (!current) { work.addText(event.accountId); creations.set(event.accountId, { count: 1, first: event }); }
-      else current.count++;
-    }
-    for (const account of accounts?.accounts ?? []) {
-      await work.step(); const created = creations.get(account.id), time = Date.parse(account.createdAt ?? "");
-      // Import/legacy registration cannot establish the person's earlier portal identity.
-      if (!created || created.count !== 1 || auditIds.get(created.first.id) !== 1 || created.first.importBatchId !== undefined || created.first.previousRole !== null || !Number.isFinite(time) || !isCanonicalBackupInstant(account.createdAt ?? "") || !isCanonicalBackupInstant(created.first.occurredAt) || time !== Date.parse(created.first.occurredAt)) continue;
-      work.addText(account.id); anchors.set(account.id, time);
-    }
+    if (!accounts && prepared) throw new Error("Источник создания учёток передан без полного документа учёток.");
+    const creations = accounts && await resolveArchivedAccountCreations(accounts, signal, undefined, prepared);
+    const anchors = creations?.anchors ?? new Map<string, { time: number }>();
     const histories: History[] = [
       { kind: "accounts", tag: "account-history", events: accounts?.history ?? [] },
       { kind: "accounts", tag: "person-history", events: accounts?.personHistory ?? [] },
-      { kind: "accounts", tag: "education-events", events: educationHistory(accounts) },
+      { kind: "accounts", tag: "education-events", events: archivedEducationEvents(accounts) },
+      { kind: "accounts", tag: "student-import-receipts", events: archivedStudentReceiptEvents(accounts, "imports") },
+      { kind: "accounts", tag: "student-operation-receipts", events: archivedStudentReceiptEvents(accounts, "operations") },
       { kind: "groups", tag: "group-history", events: sources.groups?.history ?? [] },
       { kind: "subjects", tag: "subject-history", events: sources.subjects?.history ?? [] },
       { kind: "periods", tag: "period-history", events: sources.periods?.history ?? [] },
@@ -80,7 +68,7 @@ export async function inspectArchivedActorChronology(sources: ArchivedAuthorSour
           continue;
         }
         if (time > cutoff) { future++; continue; }
-        const created = anchors.get(event.actorId);
+        const created = anchors.get(event.actorId)?.time;
         if (created === undefined) { unanchored++; continue; }
         checked++;
         if (time < created) {
@@ -90,7 +78,7 @@ export async function inspectArchivedActorChronology(sources: ArchivedAuthorSour
       }
     }
     const summary = `Хронология авторов: подтверждённых дат создания учёток ${anchors.size}; событий ${events}; сопоставлений ${checked}; действий раньше создания ${earlier}; событий без подтверждённой даты создания ${unanchored}; событий после границы ${future}; нестандартных дат ${uncertainDates}. Это проверка существования учётки, а не исторических ролей или полномочий.`;
-    if (events) finding("accounts", "review", "unconfirmed-actor-chronology-authority", `${summary} Старые/импортированные учётки и неоднозначный аудит не достраивались; даты вступления в должность, исторические роли и общие назначения остаются неподтверждёнными.`);
+    if (events) finding("accounts", "review", "unconfirmed-actor-chronology-authority", `${summary} Старые учётки и неоднозначные квитанции/аудит не достраивались; подтверждённый импорт устанавливает лишь внутреннее начало учётки, не личность человека, роли или полномочия.`);
     checkBackupAbort(signal);
     return { issues, summary };
   } catch (error) {

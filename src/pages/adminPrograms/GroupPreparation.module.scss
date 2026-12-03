@@ -1,0 +1,22 @@
+@use "../../styles/administration" as admin;
+@use "../../styles/variables" as *;
+
+.overview { display: grid; gap: 18px; min-width: 0; }
+.header { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.overview h2 { margin: 0; font-size: 18px; }
+.header p, .note { margin: 8px 0 0; color: $color-text-secondary; font-size: 13px; line-height: 1.6; }
+.overview button { @include admin.button; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 12px; padding: 0; margin: 0; list-style: none; }
+.grid li { min-width: 0; }
+.item { display: flex; flex-direction: column; gap: 12px; height: 100%; box-sizing: border-box; padding: 16px; border: 1px solid $color-border; border-radius: 12px; overflow-wrap: anywhere; }
+.topline { display: flex; gap: 8px 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.topline h3 { margin: 0; font-size: 14px; }
+.badge { padding: 4px 8px; border: 1px solid $color-border; border-radius: 8px; color: $color-text-secondary; font-size: 11px; }
+.badge[data-state="partial"], .badge[data-state="empty"] { color: $color-warning; border-color: $color-warning; }
+.badge[data-state="unavailable"] { color: $color-danger-text; border-color: $color-danger-text; }
+.item > strong { font-size: 15px; line-height: 1.5; }
+.item p { margin: 0; color: $color-text-secondary; font-size: 13px; line-height: 1.6; }
+.item a { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: auto; color: $color-link; font-size: 13px; text-decoration: none; }
+.item a:hover { text-decoration: underline; }
+.note { margin: 0; }
+@media (max-width: 600px) { .header { flex-direction: column; } .header button { width: 100%; } .item { padding: 14px; } }

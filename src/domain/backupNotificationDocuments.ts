@@ -1,8 +1,8 @@
-import { checkBackupAbort, type AdministrativeBackup } from "./localBackup";
+import { addBackupText, checkBackupAbort, createBackupBudget, type AdministrativeBackup } from "./localBackup";
 import type { BackupDocumentCheck } from "./localBackupDocuments";
 import { isLocalNotificationHref } from "./localNotificationHref";
 import { createArchivedNotificationTargetCheck, type ArchivedNotificationTargets } from "./backupNotificationTargets";
-import { createBackupIssueCollector } from "./backupIssueCollector";
+import { createBackupInspectionWork, createBackupIssueCollector } from "./backupIssueCollector";
 
 export const BACKUP_NOTIFICATION_DOCUMENTS = { notifications: { key: "bi-university-demo-notifications", prefix: "bi-university-demo-notifications", label: "Уведомления" } } as const;
 export const isBackupNotificationKey = (key: string) => key.startsWith(BACKUP_NOTIFICATION_DOCUMENTS.notifications.prefix);
@@ -12,10 +12,13 @@ const optionalText = (row: Record<string, unknown>, keys: string[]) => keys.ever
 const hasRecipient = (row: Record<string, unknown>) => row.recipientUserId !== undefined ? nonempty(row.recipientUserId)
   : row.userId !== undefined ? nonempty(row.userId) : row.recipientRole === "teacher" || row.recipientRole === "student";
 
-export const decodeBackupNotifications = (raw: string) => {
+class NotificationInspectionLimitError extends Error {}
+
+const decodeNotificationDocument = (raw: string, chargeRows?: (count: number) => void) => {
   const parsed: unknown = JSON.parse(raw);
   const current = isRecord(parsed) && parsed.version === 2;
   const rows: unknown = Array.isArray(parsed) ? parsed : isRecord(parsed) && [undefined, 1, 2].includes(parsed.version as number | undefined) ? parsed.items : undefined;
+  if (Array.isArray(rows)) chargeRows?.(rows.length);
   if (!Array.isArray(rows) || !rows.every((row: unknown) => isRecord(row)
     && ["assignment", "submission", "grade", "revision", "schedule"].includes(row.kind as string)
     && nonempty(row.title) && typeof row.createdAt === "string" && Number.isFinite(Date.parse(row.createdAt))
@@ -43,58 +46,77 @@ export const decodeBackupNotifications = (raw: string) => {
   return rows as Record<string, unknown>[];
 };
 
+export const decodeBackupNotifications = (raw: string) => decodeNotificationDocument(raw);
+
 /** Validate archived notifications without generating IDs, assigning legacy roles or sanitizing saved links. */
 export const inspectBackupNotifications = async (entries: Readonly<AdministrativeBackup["localStorage"]>, accountIds?: ReadonlySet<string>, signal?: AbortSignal, targetSources?: ArchivedNotificationTargets, completedAt?: string) => {
-  const { issues, add: addIssue } = createBackupIssueCollector("уведомлениям");
-  const cutoff = Date.parse(completedAt ?? "");
-  const targets = await createArchivedNotificationTargetCheck(targetSources, signal);
-  let documents = 0; let invalid = 0; let records = 0; let index = 0;
-  const definition = BACKUP_NOTIFICATION_DOCUMENTS.notifications;
-  for (const entry of entries) {
-    if (++index % 128 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  try {
+    const { issues, add: addIssue } = createBackupIssueCollector("уведомлениям");
+    const work = createBackupInspectionWork("уведомлений и их учебных целей", signal), inputBudget = createBackupBudget();
+    let scannedRows = 0;
+    const chargeRows = (count: number) => {
+      try { scannedRows += count; work.assertRecords(scannedRows); work.check(count * 2); }
+      catch (error) {
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw new NotificationInspectionLimitError(error instanceof Error ? error.message : "Превышен объём проверки уведомлений. Частичный результат не создан.");
+      }
+    };
+    const cutoff = Date.parse(completedAt ?? "");
+    const targets = await createArchivedNotificationTargetCheck(targetSources, signal, work);
+    let documents = 0; let invalid = 0; let records = 0;
+    const definition = BACKUP_NOTIFICATION_DOCUMENTS.notifications;
+    for (const entry of entries) {
+      await work.step();
+      if (!isBackupNotificationKey(entry.key)) continue;
+      addBackupText(inputBudget, entry.key); addBackupText(inputBudget, entry.raw);
+      documents++;
+      if (entry.key !== definition.key) {
+        invalid++;
+        addIssue({ kind: "notifications", level: "error", code: "unsupported-notification-key", referenceId: entry.key, message: "Ключ уведомлений не поддерживается текущей версией. Он не заменяет известный список уведомлений." });
+        continue;
+      }
+      let rows: Record<string, unknown>[];
+      try { rows = decodeNotificationDocument(entry.raw, chargeRows); }
+      catch (error) {
+        checkBackupAbort(signal);
+        if (error instanceof NotificationInspectionLimitError) throw error;
+        invalid++;
+        addIssue({ kind: "notifications", level: "error", code: "invalid-notification-document", referenceId: entry.key,
+          message: error instanceof SyntaxError ? "Некорректный JSON уведомлений. Исходный текст не включён в отчёт." : error instanceof Error ? error.message : "Не удалось проверить список уведомлений.",
+        });
+        continue;
+      }
+      records += rows.length;
+      for (const [rowIndex, row] of rows.entries()) {
+        await work.step();
+        const recordId = nonempty(row.id) ? row.id : undefined;
+        const finding = (level: "error" | "review", code: string, message: string) => addIssue({
+          kind: "notifications", level, code: recordId ? code : `${code}-row-${rowIndex + 1}`, referenceId: entry.key, recordId,
+          message: recordId ? message : `Запись №${rowIndex + 1}: ${message}`,
+        });
+        if (Number.isFinite(cutoff) && Date.parse(row.createdAt as string) > cutoff) finding("error", "notification-created-after-cutoff", "Уведомление создано позже границы проверки набора. Дата связанного занятия или задания не использовалась вместо момента создания уведомления.");
+        if (!recordId) finding("review", "legacy-notification-id", "У старого уведомления нет постоянного ID. Идентификатор не создавался; перед восстановлением нужна проверка совместимости.");
+        const recipient = nonempty(row.recipientUserId) ? row.recipientUserId.trim() : nonempty(row.userId) ? row.userId.trim() : undefined;
+        if (!recipient) finding("review", "legacy-notification-recipient", "Уведомление адресовано роли без ID получателя. Учётная запись не выбиралась автоматически; требуется отдельная проверка принадлежности.");
+        else if (!accountIds) finding("review", "unchecked-notification-recipient", "Получатель не проверен: учётные записи отсутствуют или не читаются в архиве. Данные браузера не подставлялись.");
+        else if (!accountIds.has(recipient)) finding("error", "missing-notification-recipient", "В архиве нет учётной записи получателя уведомления. Запись не передана другому пользователю.");
+        if (nonempty(row.recipientUserId) && nonempty(row.userId) && row.recipientUserId.trim() !== row.userId.trim()) finding("error", "notification-recipient-conflict", "Сохранённые поля получателя указывают разные ID. Значения не заменены и не объединены.");
+        if (typeof row.href !== "string") finding("review", "legacy-notification-link", "У старого уведомления не сохранена ссылка. Адрес для перехода не подставлялся.");
+        else if (!isLocalNotificationHref(row.href.trim())) finding("error", "invalid-notification-link", "Ссылка уведомления не соответствует допустимому внутреннему адресу. Она не открывалась и не заменялась; исходный адрес не включён в отчёт.");
+        else targets.inspect(row.href.trim(), finding, row.createdAt as string);
+      }
+    }
     checkBackupAbort(signal);
-    if (!isBackupNotificationKey(entry.key)) continue;
-    documents++;
-    if (entry.key !== definition.key) {
-      invalid++;
-      addIssue({ kind: "notifications", level: "error", code: "unsupported-notification-key", referenceId: entry.key, message: "Ключ уведомлений не поддерживается текущей версией. Он не заменяет известный список уведомлений." });
-      continue;
-    }
-    let rows: Record<string, unknown>[];
-    try { rows = decodeBackupNotifications(entry.raw); }
-    catch (error) {
-      invalid++;
-      addIssue({ kind: "notifications", level: "error", code: "invalid-notification-document", referenceId: entry.key,
-        message: error instanceof SyntaxError ? "Некорректный JSON уведомлений. Исходный текст не включён в отчёт." : error instanceof Error ? error.message : "Не удалось проверить список уведомлений.",
-      });
-      continue;
-    }
-    records += rows.length;
-    for (const [rowIndex, row] of rows.entries()) {
-      if (rowIndex % 128 === 0) { await new Promise<void>((resolve) => setTimeout(resolve, 0)); checkBackupAbort(signal); }
-      const recordId = nonempty(row.id) ? row.id : undefined;
-      const finding = (level: "error" | "review", code: string, message: string) => addIssue({
-        kind: "notifications", level, code: recordId ? code : `${code}-row-${rowIndex + 1}`, referenceId: entry.key, recordId,
-        message: recordId ? message : `Запись №${rowIndex + 1}: ${message}`,
-      });
-      if (Number.isFinite(cutoff) && Date.parse(row.createdAt as string) > cutoff) finding("error", "notification-created-after-cutoff", "Уведомление создано позже границы проверки набора. Дата связанного занятия или задания не использовалась вместо момента создания уведомления.");
-      if (!recordId) finding("review", "legacy-notification-id", "У старого уведомления нет постоянного ID. Идентификатор не создавался; перед восстановлением нужна проверка совместимости.");
-      const recipient = nonempty(row.recipientUserId) ? row.recipientUserId.trim() : nonempty(row.userId) ? row.userId.trim() : undefined;
-      if (!recipient) finding("review", "legacy-notification-recipient", "Уведомление адресовано роли без ID получателя. Учётная запись не выбиралась автоматически; требуется отдельная проверка принадлежности.");
-      else if (!accountIds) finding("review", "unchecked-notification-recipient", "Получатель не проверен: учётные записи отсутствуют или не читаются в архиве. Данные браузера не подставлялись.");
-      else if (!accountIds.has(recipient)) finding("error", "missing-notification-recipient", "В архиве нет учётной записи получателя уведомления. Запись не передана другому пользователю.");
-      if (nonempty(row.recipientUserId) && nonempty(row.userId) && row.recipientUserId.trim() !== row.userId.trim()) finding("error", "notification-recipient-conflict", "Сохранённые поля получателя указывают разные ID. Значения не заменены и не объединены.");
-      if (typeof row.href !== "string") finding("review", "legacy-notification-link", "У старого уведомления не сохранена ссылка. Адрес для перехода не подставлялся.");
-      else if (!isLocalNotificationHref(row.href.trim())) finding("error", "invalid-notification-link", "Ссылка уведомления не соответствует допустимому внутреннему адресу. Она не открывалась и не заменялась; исходный адрес не включён в отчёт.");
-      else targets.inspect(row.href.trim(), finding);
-    }
+    if (documents && completedAt !== undefined && !Number.isFinite(cutoff)) addIssue({ kind: "notifications", level: "review", code: "unchecked-notification-cutoff", message: "Граница времени для проверки создания уведомлений не подтверждена. Время устройства не подставлялось." });
+    const checks: BackupDocumentCheck[] = [{ kind: "notifications", key: definition.key, label: definition.label, documents,
+      status: !documents ? "absent" : invalid ? "invalid" : "valid", ...(documents && !invalid ? { records } : {}),
+      message: !documents ? "Сохранённых уведомлений нет в архиве. Встроенные примеры не подставляются."
+        : `Списков: ${documents}; прочитано: ${documents - invalid}; не читается: ${invalid}. ${targets.summary()}`,
+    }];
+    return { checks, issues };
+  } catch (error) {
+    if (error instanceof Error && error.name === "AbortError") throw error;
+    console.error("Не удалось завершить ограниченную проверку уведомлений архива:", error);
+    throw error;
   }
-  checkBackupAbort(signal);
-  if (documents && completedAt !== undefined && !Number.isFinite(cutoff)) addIssue({ kind: "notifications", level: "review", code: "unchecked-notification-cutoff", message: "Граница времени для проверки создания уведомлений не подтверждена. Время устройства не подставлялось." });
-  const checks: BackupDocumentCheck[] = [{ kind: "notifications", key: definition.key, label: definition.label, documents,
-    status: !documents ? "absent" : invalid ? "invalid" : "valid", ...(documents && !invalid ? { records } : {}),
-    message: !documents ? "Сохранённых уведомлений нет в архиве. Встроенные примеры не подставляются."
-      : `Списков: ${documents}; прочитано: ${documents - invalid}; не читается: ${invalid}. ${targets.summary()}`,
-  }];
-  return { checks, issues };
 };

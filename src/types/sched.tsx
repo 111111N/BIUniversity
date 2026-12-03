@@ -11,6 +11,7 @@ export interface ScheduleItem {
   location: string;  // Например, "Ауд. 424/1"
   teacher?: string;  // Например, "Смирнова А.Б."
   teacherId?: string;
+  source?: "demo" | "published";
   group?: string;
   link?: string;
 }

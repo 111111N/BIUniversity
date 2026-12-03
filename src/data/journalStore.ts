@@ -18,6 +18,7 @@ import useAccountsSnapshot from "../hooks/useAccountsSnapshot";
 import { isAccountActive } from "../domain/accounts";
 import { canTeachLesson, findTeachingAssignment, hasGeneralTeachingMembership } from "../domain/teachingAssignments";
 import { readTeachingAssignmentsDocument } from "./teachingAssignmentsRead";
+import { JOURNAL_HISTORY_LIMIT } from "../domain/journalHistoryRetention";
 
 export const CURRENT_STUDENT_ID = "anna-smirnova";
 export const JOURNAL_PERIOD = "Сентябрь — ноябрь 2026 · демонстрационные занятия";
@@ -213,7 +214,7 @@ export const appendJournalDemoRecords = (subject: string, group: string, actor: 
   };
   const previousHistory = localStorage.getItem(auditKey);
   // One event per journal, not thousands of fabricated historical edits; repeated imports are no-ops.
-  const encodedHistory = JSON.stringify([event, ...history.changes].slice(0, 200));
+  const encodedHistory = JSON.stringify([event, ...history.changes].slice(0, JOURNAL_HISTORY_LIMIT));
   const encoded = encodeJournal(addition.students);
   localStorage.setItem(auditKey, encodedHistory);
   try { localStorage.setItem(key, encoded); }
@@ -275,7 +276,7 @@ export const useJournal = (subject: string, group: string, actor: JournalActor =
       if (currentHistory.error) throw new JournalWriteError(currentHistory.error);
       if (changes.length) {
         const previousHistory = localStorage.getItem(auditKey);
-        localStorage.setItem(auditKey, JSON.stringify([...changes.reverse(), ...currentHistory.changes].slice(0, 200)));
+        localStorage.setItem(auditKey, JSON.stringify([...changes.reverse(), ...currentHistory.changes].slice(0, JOURNAL_HISTORY_LIMIT)));
         try { localStorage.setItem(key, encoded); }
         catch (error) {
           try {

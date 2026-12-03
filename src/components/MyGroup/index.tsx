@@ -22,7 +22,7 @@ const MyGroup = () => {
     return next;
   }, { replace: true });
   useDashboardUpdate();
-  const members = getGroupStudentProfiles(group?.name ?? "");
+  const members = getGroupStudentProfiles(group?.name ?? "", true);
   const visible = members.filter((member) => matchesSearchText(member.name, query));
 
   return <section className={styles.group} aria-labelledby="my-group-title">

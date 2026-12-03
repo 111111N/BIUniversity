@@ -1,4 +1,5 @@
 import { parseCalendarDate } from "./calendar";
+import { academicLessonInstant } from "./academicTime";
 import { getWeekStart, toLocalDateKey } from "./schedule";
 import type { LessonType } from "./academic";
 import { compareLessonRooms, indexRooms, type RoomIndex } from "./rooms";
@@ -159,7 +160,7 @@ export const archiveSchedulePublication = (snapshot: ManagedScheduleSnapshot, we
   publications.push({ id: createId(), number: (previous?.number ?? 0) + 1, origin: "published", actorId, occurredAt, week: structuredClone(week) });
   return { version: 2, publications };
 };
-export const snapshotHasFutureTeaching = (snapshot: ManagedScheduleSnapshot, teacherId: string, now = new Date()) => snapshot.published.some((week) => week.lessons.some((lesson) => lesson.teacherId === teacherId && new Date(`${lesson.date}T${lesson.endsAt}`).getTime() > now.getTime()));
+export const snapshotHasFutureTeaching = (snapshot: ManagedScheduleSnapshot, teacherId: string, now = new Date()) => snapshot.published.some((week) => week.lessons.some((lesson) => lesson.teacherId === teacherId && academicLessonInstant(lesson.date, lesson.endsAt) > now.getTime()));
 
 export const reconcilePublishedJournal = (history: ManagedJournalEntry[], previous: ManagedLesson[], next: ManagedLesson[]): ManagedJournalEntry[] => {
   const identities = new Set(previous.map((lesson) => `${lesson.id}:${lesson.subjectId}:${lesson.groupId}`));

@@ -17,6 +17,14 @@ export interface StoredMaterial {
 const DB_NAME = "bi-university-cabinet";
 const STORE_NAME = "teacher-files";
 const CHANGE_EVENT = "bi-university-materials-change";
+const CHANNEL_NAME = "bi-university-material-updates";
+const notifyMaterialChange = (scope: string) => {
+  window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: scope }));
+  let channel: BroadcastChannel | undefined;
+  try { if (typeof BroadcastChannel !== "undefined") { channel = new BroadcastChannel(CHANNEL_NAME); channel.postMessage(scope); } }
+  catch (error) { console.error("Материал сохранён, но уведомление других вкладок недоступно:", error); }
+  finally { channel?.close(); }
+};
 const LEGACY_CABINET_OWNER_ID = "teacher-elena-volkova";
 
 export const getPersonalMaterialScope = (userId: string) => `user:${encodeURIComponent(userId)}`;
@@ -70,7 +78,17 @@ export const materialRepository = {
   subscribe(scope: string, listener: () => void) {
     const handleChange = (event: Event) => { if ((event as CustomEvent<string>).detail === scope) listener(); };
     window.addEventListener(CHANGE_EVENT, handleChange);
-    return () => window.removeEventListener(CHANGE_EVENT, handleChange);
+    const visibility = () => { if (document.visibilityState === "visible") listener(); };
+    window.addEventListener("focus", listener);
+    document.addEventListener("visibilitychange", visibility);
+    let channel: BroadcastChannel | undefined;
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        channel = new BroadcastChannel(CHANNEL_NAME);
+        channel.onmessage = (event: MessageEvent<unknown>) => { if (event.data === scope) listener(); };
+      }
+    } catch (error) { console.error("Не удалось подписаться на обновления материалов других вкладок; чтение обновится при возврате:", error); }
+    return () => { window.removeEventListener(CHANGE_EVENT, handleChange); window.removeEventListener("focus", listener); document.removeEventListener("visibilitychange", visibility); channel?.close(); };
   },
   async list(scope: string) {
     const database = await openDatabase();
@@ -101,7 +119,7 @@ export const materialRepository = {
     } finally {
       database.close();
     }
-    window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: file.scope }));
+    notifyMaterialChange(file.scope);
   },
 
   async remove(id: string, scope: string) {
@@ -131,7 +149,7 @@ export const materialRepository = {
     } finally {
       database.close();
     }
-    window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: scope }));
+    notifyMaterialChange(scope);
   },
 
   async setPinned(id: string, pinned: boolean, scope: string) {
@@ -162,7 +180,7 @@ export const materialRepository = {
       throw error;
     } finally { database.close(); }
     if (!updated) throw new Error("Материал не найден");
-    window.dispatchEvent(new CustomEvent(CHANGE_EVENT, { detail: scope }));
+    notifyMaterialChange(scope);
     return updated;
   },
 

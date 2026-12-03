@@ -16,11 +16,11 @@ export const getDemoWeekSchedule = (date: Date, source: ManagedScheduleRead = re
   if (error) return [];
   const managed = snapshot.published.filter((week) => week.weekStart === weekStart);
   const replacedGroups = new Set(managed.map((week) => week.groupId));
-  return [...createDemoWeekSchedule(date).filter((lesson) => !replacedGroups.has(getAcademicGroupByName(lesson.group)?.id ?? "")), ...managed.flatMap((week) => week.lessons.map((lesson) => ({
+  return [...createDemoWeekSchedule(date).filter((lesson) => !replacedGroups.has(getAcademicGroupByName(lesson.group)?.id ?? "")).map(lesson => ({ ...lesson, source: "demo" as const })), ...managed.flatMap((week) => week.lessons.map((lesson) => ({
     id: lesson.scheduleId, date: lesson.date, dayOfWeek: new Date(`${lesson.date}T12:00`).getDay(),
     subject: getAcademicSubjectDefinition(lesson.subjectId)?.name ?? lesson.subjectId,
     group: getAcademicGroupNameAt(lesson.groupId, `${lesson.date}T${lesson.startsAt}:00+03:00`),
-    teacherId: lesson.teacherId, teacher: lesson.teacherName, startTime: lesson.startsAt, endTime: lesson.endsAt,
+    teacherId: lesson.teacherId, teacher: lesson.teacherName, startTime: lesson.startsAt, endTime: lesson.endsAt, source: "published" as const,
     type: lesson.type === "lecture" ? "Лек." as const : lesson.type === "laboratory" ? "Лаб." as const : "Пр." as const,
     location: `Ауд. ${formatLessonRoom(lesson).replace(/^ауд[.]?\s*/iu, "")}`,
   })))].sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || a.id - b.id);

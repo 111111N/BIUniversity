@@ -6,6 +6,7 @@ import { readGroupCalendarsDocument } from "./groupCalendarRead";
 import { assertCalendarDatesEditable } from "../domain/groupCalendars";
 import { sameCurriculumData } from "../domain/curricula";
 import { isAcademicCalendarDate } from "../domain/academicPeriods";
+import { assertAssignmentAccess, type AssignmentActor } from "./assignmentAccess";
 
 export type LessonType = "Лекция" | "Практика" | "Лабораторная";
 export type AssignmentStatus = "draft" | "published" | "closed" | "archived";
@@ -179,14 +180,19 @@ const changedRecords = <T extends { id: string }>(before: T[], after: T[]) => {
   const previous = new Map(before.map(row => [row.id, row])), next = new Map(after.map(row => [row.id, row]));
   return [...before.filter(row => !sameCurriculumData(row, next.get(row.id))), ...after.filter(row => !sameCurriculumData(row, previous.get(row.id)))];
 };
-export const saveAssignments = (items: Assignment[]) => {
-  checkAssignmentPeriods(changedRecords(readAssignmentList(), items));
+export const saveAssignments = (items: Assignment[], actor: AssignmentActor) => {
+  const changed = changedRecords(readAssignmentList(), items);
+  if (actor.role !== "teacher") throw new Error("Изменять задания может только преподаватель.");
+  assertAssignmentAccess(actor, changed);
+  checkAssignmentPeriods(changed);
   localStorage.setItem(ASSIGNMENTS_KEY, JSON.stringify(items));
   window.dispatchEvent(new Event(CHANGE_EVENT));
 };
 export const getSubmissions = () => readList<PersistedSubmission>(SUBMISSIONS_KEY, []).map(normalizeSubmission);
-export const saveSubmissions = (items: Submission[]) => {
-  const source = readAssignmentData(), ids = new Set(changedRecords(source.submissions, items).map(row => row.assignmentId));
+export const saveSubmissions = (items: Submission[], actor: AssignmentActor) => {
+  const source = readAssignmentData(), changed = changedRecords(source.submissions, items), ids = new Set(changed.map(row => row.assignmentId));
+  assertAssignmentAccess(actor, source.assignments.filter(row => ids.has(row.id)));
+  if (actor.role === "student" && changed.some(row => row.studentId !== actor.id)) throw new Error("Можно отправить только собственный ответ.");
   checkAssignmentPeriods(source.assignments.filter(row => ids.has(row.id)));
   if (ids.size > source.assignments.filter(row => ids.has(row.id)).length) throw new AssignmentPeriodError("Источник изменяемого ответа недоступен. Учебный период не удалось проверить.");
   localStorage.setItem(SUBMISSIONS_KEY, JSON.stringify(items));
@@ -225,10 +231,12 @@ export const appendLearningDemoRecords = (assignments: Assignment[], submissions
 };
 
 /** Commit linked records together; do not notify subscribers about a partial deletion. */
-export const removeAssignmentRecords = (id: string) => {
+export const removeAssignmentRecords = (id: string, actor: AssignmentActor) => {
   const assignments = getAssignments();
   const submissions = getSubmissions();
   const related = submissions.filter((item) => item.assignmentId === id);
+  if (actor.role !== "teacher") throw new Error("Удалять задания может только преподаватель.");
+  assertAssignmentAccess(actor, assignments.filter(item => item.id === id));
   checkAssignmentPeriods(assignments.filter(item => item.id === id));
   const previousAssignments = localStorage.getItem(ASSIGNMENTS_KEY);
   const previousSubmissions = localStorage.getItem(SUBMISSIONS_KEY);

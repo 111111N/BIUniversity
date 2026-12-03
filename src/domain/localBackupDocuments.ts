@@ -9,7 +9,7 @@ import { GROUP_CALENDARS_KEY } from "./groupCalendarTypes";
 import { decodeGroupCalendars } from "./groupCalendars";
 import { inspectArchivedGroupCalendars } from "./backupGroupCalendars";
 import { TEACHING_ASSIGNMENTS_KEY, decodeTeachingAssignments } from "./teachingAssignments";
-import { inspectArchivedTeachingAssignments } from "./backupTeachingAssignments";
+import { hasArchivedTeachingReferences, inspectArchivedTeachingAssignments } from "./backupTeachingAssignments";
 import { inspectArchivedSchedulePublications } from "./backupSchedulePublications";
 import { SCHEDULE_TEMPLATES_KEY, decodeScheduleTemplates } from "./scheduleTemplates";
 import { inspectArchivedScheduleTemplates } from "./backupScheduleTemplates";
@@ -28,11 +28,9 @@ import { BACKUP_MATERIAL_DOCUMENTS, inspectArchivedMaterials } from "./backupMat
 import { inspectArchivedGroupStates } from "./backupGroupStates";
 import { inspectArchivedGroupHistory } from "./backupGroupHistory";
 import { inspectArchivedScheduleConflicts } from "./backupScheduleConflicts";
-import { inspectArchivedStudentNumbers } from "./backupStudentNumbers";
-import { inspectArchivedStudentNumberHistory } from "./backupStudentNumberHistory";
-import { inspectArchivedStudentOperations } from "./backupStudentOperations";
 import { indexArchivedAccountHistory, type ArchivedAccountHistoryIndex } from "./backupAccountHistory";
-import { inspectArchivedStudentImports } from "./backupStudentImports";
+import { loadBackupStudentChecks } from "./backupStudentChecksLoader";
+import type { ArchivedAccountCreations } from "./backupAccountCreations";
 import { BACKUP_ASSESSMENT_DOCUMENTS, inspectBackupAssessments, isBackupAssessmentKey } from "./backupAssessmentDocuments";
 import { createBackupIssueCollector } from "./backupIssueCollector";
 import { inspectArchivedFileSchemaCoverage } from "./backupFileSchemaCoverage";
@@ -124,6 +122,7 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
   }
   const accounts: AccountsDocument | undefined = await read("accounts", decodeAccountsDocument);
   let accountHistoryIndex: ArchivedAccountHistoryIndex | undefined;
+  let accountCreationsIndex: ArchivedAccountCreations | undefined;
   const groups: GroupCatalogDocument | undefined = await read("groups", decodeGroupCatalog);
   const subjects: SubjectCatalogDocument | undefined = await read("subjects", (raw) => {
     const document = decodeSubjectCatalog(raw);
@@ -167,7 +166,7 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
     const publicationReview = await inspectArchivedTeachingPublications(teachingAssignments, schedule, periods, archive.completedAt, signal);
     result.checks.find(row => row.kind === "teachingAssignments")!.message += ` ${publicationReview.summary}`;
     for (const finding of publicationReview.issues) issue(finding);
-  } else if (schedule && [...schedule.published.flatMap(week => week.lessons), ...schedule.journal, ...(schedule.publications?.flatMap(version => version.week.lessons) ?? [])].some(lesson => lesson.teachingAssignmentId)) issue({ kind: "teachingAssignments", level: "error", code: "missing-teaching-source", message: "Расписание ссылается на версии назначений по типам занятий, но их источник отсутствует или повреждён в архиве." });
+  } else if (schedule && await hasArchivedTeachingReferences(schedule, signal)) issue({ kind: "teachingAssignments", level: "error", code: "missing-teaching-source", message: "Расписание ссылается на версии назначений по типам занятий, но их источник отсутствует или повреждён в архиве." });
   if (schedule) for (const finding of await inspectArchivedSchedulePublications(schedule, { accountIds: accounts && new Set(accounts.accounts.map(row => row.id)), groupIds: groups && new Set(groups.groups.map(row => row.id)), subjectIds: subjects && new Set(subjects.subjects.map(row => row.id)) }, archive.completedAt, signal)) issue(finding);
   if (accounts) {
     checkBackupAbort(signal);
@@ -177,6 +176,7 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
     for (const finding of personReview.issues) issue(finding);
     const history = await indexArchivedAccountHistory(accounts.history, signal);
     accountHistoryIndex = history;
+    const { inspectArchivedStudentNumbers, inspectArchivedStudentNumberHistory, inspectArchivedStudentOperations, inspectArchivedStudentImports } = await loadBackupStudentChecks(signal);
     const studentNumbers = await inspectArchivedStudentNumbers(accounts, signal);
     if (studentNumbers.summary) result.checks.find((check) => check.kind === "accounts")!.message += ` ${studentNumbers.summary}`;
     for (const finding of studentNumbers.issues) issue(finding);
@@ -187,8 +187,13 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
     if (operations.summary) result.checks.find((check) => check.kind === "accounts")!.message += ` ${operations.summary}`;
     for (const finding of operations.issues) issue(finding);
     const imports = await inspectArchivedStudentImports(accounts, signal, history);
+    accountCreationsIndex = imports.creationIndex;
     if (imports.summary) result.checks.find((check) => check.kind === "accounts")!.message += ` ${imports.summary}`;
     for (const finding of imports.issues) issue(finding);
+    const { inspectArchivedStudentEducationHistory } = await import("./backupStudentEducationHistory");
+    const educationHistory = await inspectArchivedStudentEducationHistory(accounts, signal, history);
+    if (educationHistory.summary) result.checks.find((check) => check.kind === "accounts")!.message += ` ${educationHistory.summary}`;
+    for (const finding of educationHistory.issues) issue(finding);
   }
   const groupStates = await inspectArchivedGroupStates(groups, accounts, schedule, archive.completedAt, signal);
   const groupCheck = result.checks.find((check) => check.kind === "groups");
@@ -286,13 +291,13 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
   };
   checkBackupAbort(signal);
   const { inspectArchivedActorChronology } = await import("./backupActorChronology");
-  const actorChronology = await inspectArchivedActorChronology({ accounts, groups, subjects, periods, directories: educationDirectories, curricula, calendars: groupCalendars, teaching: teachingAssignments, rooms, schedule, templates: scheduleTemplates }, archive.completedAt, signal);
+  const actorChronology = await inspectArchivedActorChronology({ accounts, groups, subjects, periods, directories: educationDirectories, curricula, calendars: groupCalendars, teaching: teachingAssignments, rooms, schedule, templates: scheduleTemplates }, archive.completedAt, signal, accountCreationsIndex);
   if (accounts) result.checks.find(row => row.kind === "accounts")!.message += ` ${actorChronology.summary}`;
   for (const finding of actorChronology.issues) issue(finding);
   if (accounts) {
     checkBackupAbort(signal);
     const { inspectArchivedAccountRoleHistory } = await import("./backupAccountRoleHistory");
-    const roleHistory = await inspectArchivedAccountRoleHistory(accounts, archive.completedAt, signal, accountHistoryIndex, schedule, { accounts, groups, subjects, periods, directories: educationDirectories, curricula, calendars: groupCalendars, teaching: teachingAssignments, rooms, schedule, templates: scheduleTemplates });
+    const roleHistory = await inspectArchivedAccountRoleHistory(accounts, archive.completedAt, signal, accountHistoryIndex, schedule, { accounts, groups, subjects, periods, directories: educationDirectories, curricula, calendars: groupCalendars, teaching: teachingAssignments, rooms, schedule, templates: scheduleTemplates }, accountCreationsIndex);
     result.checks.find(row => row.kind === "accounts")!.message += ` ${roleHistory.summary}`;
     for (const finding of roleHistory.issues) issue(finding);
   }

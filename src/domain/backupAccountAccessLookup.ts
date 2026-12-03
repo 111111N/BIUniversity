@@ -7,7 +7,7 @@ import { checkBackupAbort } from "./localBackup";
 export interface AccessHistoryPoint { kind: BackupDocumentKind; recordId: string }
 export type AccessHistoryFinding = (point: AccessHistoryPoint, issue: Omit<BackupDocumentIssue, "kind" | "recordId">) => void;
 type Access = "active" | "blocked";
-type StatusEffect = "none" | "invalidate" | { before: Access; after: Access };
+type StatusEffect = "none" | "invalidate" | { before?: Access; after: Access };
 interface Effect { role: boolean; status: StatusEffect }
 interface State { position: number; lastQuery?: number; role?: UserRole; access?: Access; tieTime?: number; roleTie: boolean; statusTie: boolean }
 const isAccess = (value: string): value is Access => value === "active" || value === "blocked";
@@ -25,7 +25,12 @@ export async function createArchivedAccountAccessLookup(document: AccountsDocume
     const effectOf = async (event: AccountChange): Promise<Effect> => {
       const cached = effects.get(event); if (cached) return cached;
       await work.step(); const result: Effect = { role: event.action === "created" || event.action === "role-changed", status: "none" };
-      if (event.action === "created") result.status = "invalidate";
+      if (event.action === "created") {
+        work.assertRecords(event.changes?.length ?? 0);
+        // Only the explicit new creation payload establishes initial access; no default is inferred for old audits.
+        const change = event.changes?.length === 1 ? event.changes[0] : undefined;
+        result.status = change?.field === "status" && change.before === "" && change.after === "active" ? { after: "active" } : "invalidate";
+      }
       else {
         work.assertRecords(event.changes?.length ?? 0);
         let statusChange: AccountFieldChange | undefined;
@@ -49,7 +54,7 @@ export async function createArchivedAccountAccessLookup(document: AccountsDocume
         await work.step(); const effect = (await effectOf(event)).status;
         if (effect === "invalidate") known = undefined;
         else if (effect !== "none") {
-          if (known !== undefined && known !== effect.before) {
+          if (known !== undefined && effect.before !== undefined && known !== effect.before) {
             sealed.set(id, false);
             finding("review", "inconsistent-account-access-status-chain", "Сохранённые состояния входа не соединяются в цепочку. Противоречивый источник не подтверждает состояние при историческом действии.", point, event.id);
             return false;

@@ -17,10 +17,11 @@ import useUnsavedChangesWarning from "../../hooks/useUnsavedChangesWarning";
 import { changesAssignmentEditor, changesJournalSection } from "../../domain/unsavedNavigation";
 import { useJournal } from "../../data/journalStore";
 import { readAssignmentData, readAssignmentState } from "../../data/assignmentData";
+import { AssignmentAccessError, getAssignmentRecipients } from "../../data/assignmentAccess";
+import { getStudentGroupId } from "../../domain/accounts";
 
 const DEMO_STUDENT_GROUP = "112-МКо";
 const DEMO_STUDENT_ID = "anna-smirnova";
-const DEMO_TEACHER_ID = "teacher-elena-volkova";
 const SUBJECTS = ACADEMIC_SUBJECTS.map((item) => item.name);
 const GROUPS = ACADEMIC_GROUPS.map((item) => item.name);
 class AnswerSendError extends Error {}
@@ -35,7 +36,7 @@ const createDefaultForm = (subject?: string, group?: string): AssignmentForm => 
   deadline.setHours(23, 59, 0, 0);
   return { subject: subject ?? SUBJECTS[0], group: group ?? GROUPS[0], lessonDate: localDateTime(lesson), lessonType: "Практика", title: "", description: "", deadline: localDateTime(deadline), status: "published", allowLateSubmissions: false };
 };
-const assignmentToForm = (item: Assignment): AssignmentForm => ({ subject: item.subject, group: item.group, lessonDate: item.lessonDate, lessonType: item.lessonType, title: item.title, description: item.description, deadline: item.deadline, status: item.status, allowLateSubmissions: item.allowLateSubmissions });
+const assignmentToForm = (item: Assignment): AssignmentForm => ({ subject: ACADEMIC_SUBJECTS.find(row => row.id === item.subjectId)?.name ?? item.subject, group: getAcademicGroup(item.groupId)?.name ?? item.group, lessonDate: item.lessonDate, lessonType: item.lessonType, title: item.title, description: item.description, deadline: item.deadline, status: item.status, allowLateSubmissions: item.allowLateSubmissions });
 
 export const useAssignmentController = ({ subject, group }: { subject?: string; group?: string }) => {
   const { role, currentUser } = useRole();
@@ -105,7 +106,7 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
 
   const mine = useMemo(() => submissions.filter((item) => item.studentId === student.id), [submissions, student.id]);
   const visible = assignments
-    .filter((item) => currentUser.memberships.some((membership) => membership.subjectId === item.subjectId && membership.groupIds.includes(item.groupId)) && (role === "teacher" || isAssignmentVisibleToStudent(item, student.group)) && (!subject || item.subject === subject) && (!group || item.group === group))
+    .filter((item) => currentUser.memberships.some((membership) => membership.subjectId === item.subjectId && membership.groupIds.includes(item.groupId)) && (role === "teacher" || isAssignmentVisibleToStudent(item, student.group, getStudentGroupId(currentUser))) && (!subject || item.subjectId === getAcademicSubjectByName(subject)?.id) && (!group || item.groupId === getAcademicGroupByName(group)?.id))
     .sort((a, b) => a.deadline.localeCompare(b.deadline));
   const visibleIds = new Set(visible.map((item) => item.id));
   const expanded = requestedAssignment && visibleIds.has(requestedAssignment) ? requestedAssignment : null;
@@ -113,8 +114,8 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
   const assignmentResultScope = (id: string | null) => getAssignmentFeedbackScope(changeAssignmentSelection(searchParams, id), feedbackIdentity);
 
   const selectSubmission = (id: string) => setSearchParams((current) => selectReviewSubmission(current, id), { replace: true });
-  const persistAssignments = (items: Assignment[]) => { saveAssignments(items); setAssignments(items); };
-  const persistSubmissions = (items: Submission[]) => { saveSubmissions(items); setSubmissions(items); };
+  const persistAssignments = (items: Assignment[]) => { saveAssignments(items, { id: currentUser.id, role }); setAssignments(items); };
+  const persistSubmissions = (items: Submission[]) => { saveSubmissions(items, { id: currentUser.id, role }); setSubmissions(items); };
 
   const create = (event: FormEvent) => {
     event.preventDefault();
@@ -135,6 +136,7 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
     setOperationFeedback(null);
     setSaving(true);
     let attachmentId: string | undefined;
+    let notificationFailed = false;
     try {
     readAssignmentData();
     attachmentId = taskFile ? await saveAssignmentFile(taskFile) : undefined;
@@ -149,17 +151,18 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
     persistAssignments(editingId ? latestAssignments.map((entry) => entry.id === editingId ? item : entry) : [item, ...latestAssignments]);
     if (attachmentId && previous?.attachmentId && previous.attachmentId !== attachmentId) void deleteAssignmentFile(previous.attachmentId).catch(() => {});
     if (item.status === "published" && previous?.status !== "published") {
-      try { addNotification({ recipientUserId: DEMO_STUDENT_ID, kind: "assignment", title: item.title, body: `${item.subject} · срок до ${new Date(item.deadline).toLocaleString("ru-RU")}`, href: getAssignmentHref(item), dedupeKey: `assignment-published:${item.id}` }); } catch { /* Задание сохранено; сбой уведомления не должен откатывать его. */ }
+      try { for (const recipientUserId of getAssignmentRecipients(item, "student")) addNotification({ recipientUserId, kind: "assignment", title: item.title, body: `${item.subject} · срок до ${new Date(item.deadline).toLocaleString("ru-RU")}`, href: getAssignmentHref(item), dedupeKey: `assignment-published:${item.id}` }); }
+      catch (failure) { notificationFailed = true; console.error("Задание сохранено, но уведомления отправлены не всем получателям:", failure); }
     }
     setPreviewing(false);
     setTaskFile(null);
     allowEditorExit.current = true;
     setExpanded(item.id);
-    setOperationMessage(editingId ? "Изменения задания сохранены." : item.status === "draft" ? "Черновик сохранён. Студенты увидят задание после публикации." : "Задание сохранено.", assignmentResultScope(item.id));
+    setOperationMessage(notificationFailed ? "Задание сохранено, но не все уведомления удалось создать. Оно доступно студентам в журнале." : editingId ? "Изменения задания сохранены." : item.status === "draft" ? "Черновик сохранён. Студенты увидят задание после публикации." : "Задание сохранено.", assignmentResultScope(item.id));
     } catch (error) {
       console.error("Не удалось сохранить задание:", error);
       if (attachmentId) void deleteAssignmentFile(attachmentId).catch(() => {});
-      setFormError(error instanceof AssignmentSaveError || error instanceof AssignmentPeriodError ? error.message : "Не удалось сохранить задание. Проверьте доступ к хранилищу и повторите попытку.");
+      setFormError(error instanceof AssignmentSaveError || error instanceof AssignmentPeriodError || error instanceof AssignmentAccessError ? error.message : "Не удалось сохранить задание. Проверьте доступ к хранилищу и повторите попытку.");
       if (!previewing) requestAnimationFrame(() => formErrorRef.current?.focus());
     } finally {
       setSaving(false);
@@ -198,7 +201,7 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
     setSaving(true);
     try {
       readAssignmentData();
-      const removed = removeAssignmentRecords(assignment.id);
+      const removed = removeAssignmentRecords(assignment.id, { id: currentUser.id, role });
       const fileIds = new Set([removed.assignment?.attachmentId, ...removed.submissions.flatMap((item) => getSubmissionAttempts(item).map((attempt) => attempt.attachmentId))].filter((id): id is string => Boolean(id)));
       const cleanup = await Promise.allSettled([...fileIds].map(deleteAssignmentFile));
       setPendingDelete(null);
@@ -206,7 +209,7 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
       setOperationMessage(cleanup.some((result) => result.status === "rejected") ? "Задание и ответы удалены. Некоторые вложения не удалось очистить из хранилища браузера." : "Задание и связанные ответы удалены.", assignmentResultScope(null));
     } catch (error) {
       console.error("Не удалось удалить задание:", error);
-      setDeleteError(error instanceof AssignmentPeriodError ? error.message : "Не удалось удалить задание. Проверьте доступ к хранилищу и повторите попытку.");
+      setDeleteError(error instanceof AssignmentPeriodError || error instanceof AssignmentAccessError ? error.message : "Не удалось удалить задание. Проверьте доступ к хранилищу и повторите попытку.");
     } finally {
       setSaving(false);
     }
@@ -219,7 +222,7 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
     const readTarget = () => {
       const currentRecords = readAssignmentData();
       const target = currentRecords.assignments.find((item) => item.id === assignment.id);
-      if (!target || !isAssignmentVisibleToStudent(target, student.group) || !currentUser.memberships.some((membership) => membership.subjectId === target.subjectId && membership.groupIds.includes(target.groupId)) || !isSubmissionAllowed(target)) throw new AnswerSendError("Приём ответов уже закрыт или задание недоступно. Отправка остановлена.");
+      if (!target || !isAssignmentVisibleToStudent(target, student.group, getStudentGroupId(currentUser)) || !currentUser.memberships.some((membership) => membership.subjectId === target.subjectId && membership.groupIds.includes(target.groupId)) || !isSubmissionAllowed(target)) throw new AnswerSendError("Приём ответов уже закрыт или задание недоступно. Отправка остановлена.");
       if (target.updatedAt !== assignment.updatedAt) throw new AnswerSendError("Условия задания изменились. Перечитайте их перед отправкой. Ответ не отправлен.");
       const records = currentRecords.submissions;
       const previous = records.find((item) => item.assignmentId === assignment.id && item.studentId === student.id);
@@ -263,13 +266,15 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
       attempts,
     };
     persistSubmissions([...records.filter((entry) => !(entry.assignmentId === assignment.id && entry.studentId === student.id)), item]);
-    try { addNotification({ recipientUserId: DEMO_TEACHER_ID, kind: "submission", title: previous ? "Работа отправлена повторно" : "Получен новый ответ", body: `${student.name} · ${assignment.title} · попытка ${attempt.number}`, href: getAssignmentHref(assignment, item.id), dedupeKey: `submission:${item.id}:attempt:${attempt.number}` }); } catch { /* Ответ уже сохранён; уведомление можно восстановить отдельно. */ }
-    setOperationMessage(previous ? "Новая попытка отправлена преподавателю." : "Ответ отправлен преподавателю. Статус проверки появится в этом задании.");
+    let notificationFailed = false;
+    try { for (const recipientUserId of getAssignmentRecipients(target, "teacher")) addNotification({ recipientUserId, kind: "submission", title: previous ? "Работа отправлена повторно" : "Получен новый ответ", body: `${student.name} · ${target.title} · попытка ${attempt.number}`, href: getAssignmentHref(target, item.id), dedupeKey: `submission:${item.id}:attempt:${attempt.number}` }); }
+    catch (failure) { notificationFailed = true; console.error("Ответ сохранён, но не все уведомления преподавателям созданы:", failure); }
+    setOperationMessage(notificationFailed ? "Ответ сохранён. Уведомление удалось создать не всем преподавателям; работа доступна им в журнале." : previous ? "Новая попытка отправлена преподавателю." : "Ответ отправлен преподавателю. Статус проверки появится в этом задании.");
     return true;
     } catch (error) {
       console.error("Не удалось отправить ответ на задание:", error);
       if (newAttachmentId) void deleteAssignmentFile(newAttachmentId).catch(() => {});
-      setOperationError(error instanceof AnswerSendError || error instanceof AssignmentPeriodError ? error.message : "Не удалось отправить работу. Ответ остался в форме — повторите попытку.");
+      setOperationError(error instanceof AnswerSendError || error instanceof AssignmentPeriodError || error instanceof AssignmentAccessError ? error.message : "Не удалось отправить работу. Ответ остался в форме — повторите попытку.");
       reload();
       return false;
     } finally {
@@ -314,12 +319,14 @@ export const useAssignmentController = ({ subject, group }: { subject?: string; 
     const updated: Submission = { ...latest, status, grade: reviewedAttempt.grade, teacherComment: reviewedAttempt.teacherComment, updatedAt: now, attemptCount: attempts.length, attempts };
     persistSubmissions(records.map((item) => item.id === submission.id ? updated : item));
     const assignment = assignments.find((item) => item.id === submission.assignmentId);
-    try { addNotification({ recipientUserId: submission.studentId, kind: status === "revision" ? "revision" : "grade", title: status === "revision" ? "Работа возвращена на доработку" : `Получена оценка ${grade}`, body: teacherComment || "Откройте задание, чтобы посмотреть результат.", href: assignment ? getAssignmentHref(assignment) : "/journal", dedupeKey: `submission-reviewed:${submission.id}:attempt:${currentAttempt.number}:${status}` }); } catch { /* Решение преподавателя уже сохранено. */ }
-    setOperationMessage(status === "revision" ? "Работа возвращена на доработку. Студенту доступен ваш комментарий." : `Оценка ${grade} сохранена. Студенту доступен результат проверки.`);
+    let notificationFailed = false;
+    try { addNotification({ recipientUserId: submission.studentId, kind: status === "revision" ? "revision" : "grade", title: status === "revision" ? "Работа возвращена на доработку" : `Получена оценка ${grade}`, body: teacherComment || "Откройте задание, чтобы посмотреть результат.", href: assignment ? getAssignmentHref(assignment) : "/journal", dedupeKey: `submission-reviewed:${submission.id}:attempt:${currentAttempt.number}:${status}` }); }
+    catch (failure) { notificationFailed = true; console.error("Результат сохранён, но уведомление студенту не создано:", failure); }
+    setOperationMessage(notificationFailed ? "Результат сохранён и доступен студенту в журнале. Уведомление создать не удалось." : status === "revision" ? "Работа возвращена на доработку. Студенту доступен ваш комментарий." : `Оценка ${grade} сохранена. Студенту доступен результат проверки.`);
     return true;
     } catch (error) {
       console.error("Не удалось сохранить результат проверки:", error);
-      setOperationError(error instanceof AssignmentPeriodError ? error.message : "Не удалось сохранить результат проверки. Повторите попытку.");
+      setOperationError(error instanceof AssignmentPeriodError || error instanceof AssignmentAccessError ? error.message : "Не удалось сохранить результат проверки. Повторите попытку.");
       return false;
     } finally {
       setSaving(false);

@@ -49,3 +49,21 @@ export const getStudentDashboardTasks = (
     })
     .sort((first, second) => Number(second.canSubmit) - Number(first.canSubmit) || Number(first.completed) - Number(second.completed) || first.deadlineAt - second.deadlineAt);
 };
+
+export type StudentDashboardTask = ReturnType<typeof getStudentDashboardTasks>[number];
+
+export const groupStudentDashboardTasks = (tasks: StudentDashboardTask[]) => {
+  const groups = {
+    actionable: [] as StudentDashboardTask[],
+    awaitingReview: [] as StudentDashboardTask[],
+    admissionClosed: [] as StudentDashboardTask[],
+    graded: [] as StudentDashboardTask[],
+  };
+  for (const task of tasks) {
+    if (task.canSubmit) groups.actionable.push(task);
+    else if (task.state === "submitted" || task.state === "resubmitted") groups.awaitingReview.push(task);
+    else if (task.completed) groups.graded.push(task);
+    else groups.admissionClosed.push(task);
+  }
+  return groups;
+};

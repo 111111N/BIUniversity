@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getAssignments, getSubmissions, removeAssignmentRecords, saveAssignments, saveSubmissions, type Submission } from "./assignmentStore";
+import { getAssignments, getSubmissions, removeAssignmentRecords as removeWithActor, saveAssignments as saveAssignmentsWithActor, saveSubmissions as saveSubmissionsWithActor, type Assignment, type Submission } from "./assignmentStore";
+
+const actor = { id: "teacher-elena-volkova", role: "teacher" as const };
+const saveAssignments = (items: Assignment[]) => saveAssignmentsWithActor(items, actor);
+const saveSubmissions = (items: Submission[]) => saveSubmissionsWithActor(items, actor);
+const removeAssignmentRecords = (id: string) => removeWithActor(id, actor);
 
 const values = new Map<string, string>();
 const storage = {

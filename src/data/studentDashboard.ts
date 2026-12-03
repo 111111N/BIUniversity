@@ -10,7 +10,7 @@ import {
   type DashboardMembership,
 } from "../domain/dashboard";
 import { ACADEMIC_GROUPS, refreshAcademicCatalog } from "./academicCatalog";
-import { getStudentDashboardTasks } from "../domain/dashboardAssignments";
+import { getStudentDashboardTasks, groupStudentDashboardTasks } from "../domain/dashboardAssignments";
 import { getAssignmentHref } from "../domain/journalNavigation";
 import { getSubmissionStatus } from "../domain/assignments";
 import { createSubjectLessons } from "./lessons";
@@ -18,6 +18,7 @@ import { readManagedScheduleState, subscribeManagedSchedule } from "./managedSch
 import { readAccountsState, subscribeAccounts } from "./accountStore";
 import { subscribeSubjectCatalog } from "./subjectCatalogStore";
 import type { CurrentUser } from "../domain/accounts";
+import { academicLessonInstant } from "../domain/academicTime";
 
 export const useDashboardRefresh = () => {
   const [now, setNow] = useState(() => new Date());
@@ -84,18 +85,20 @@ export const getStudentDashboard = ({
   const { assignments, journal, schedule, errors } = readDashboardSources(memberships, now, studentId);
   const groupName = ACADEMIC_GROUPS.find((group) => group.id === groupId)?.name;
   const tasks = errors.assignments ? [] : getStudentDashboardTasks(assignments.assignments, assignments.submissions, memberships, studentId, now);
+  const taskGroups = groupStudentDashboardTasks(tasks);
   const weekSchedule = errors.schedule ? [] : getPersonalSchedule(getDemoWeekSchedule(now, schedule), { id: studentId, role: "student", memberships });
   const todaySchedule = weekSchedule.filter((lesson) => lesson.date === toLocalDateKey(now));
-  const nextTask = tasks.find((task) => task.canSubmit);
+  const nextTask = taskGroups.actionable[0];
 
   return {
     groupName: groupName ?? "Группа не указана",
     errors,
     weekLessons: errors.schedule ? null : weekSchedule.length,
     todayLessons: errors.schedule ? null : todaySchedule.length,
-    activeAssignments: errors.assignments ? null : tasks.filter((task) => task.canSubmit).length,
-    awaitingReview: errors.assignments ? null : tasks.filter((task) => task.state === "submitted" || task.state === "resubmitted").length,
+    activeAssignments: errors.assignments ? null : taskGroups.actionable.length,
+    awaitingReview: errors.assignments ? null : taskGroups.awaitingReview.length,
     tasks,
+    taskGroups,
     attendance: journal?.attendance ?? null,
     averageGrade: journal?.averageGrade ?? null,
     gradesCount: journal?.gradesCount ?? null,
@@ -113,7 +116,7 @@ export const getTeacherDashboard = ({ memberships, now, teacher }: { memberships
   const schedule = errors.schedule ? [] : getPersonalSchedule(getDemoWeekSchedule(now, source.schedule), teacher ?? "teacher");
   const today = schedule.filter((lesson) => lesson.date === toLocalDateKey(now));
   const nowTime = now.getTime();
-  const conducted = today.filter((lesson) => new Date(`${lesson.date}T${lesson.endTime}:00`).getTime() <= nowTime).length;
+  const conducted = today.filter((lesson) => academicLessonInstant(lesson.date, lesson.endTime) <= nowTime).length;
   const assignments = errors.assignments ? [] : source.assignments.assignments.filter((assignment) => memberships.some((membership) => membership.subjectId === assignment.subjectId && membership.groupIds.includes(assignment.groupId)));
   const submissions = source.assignments.submissions.filter((submission) => {
     const assignment = assignments.find((item) => item.id === submission.assignmentId);

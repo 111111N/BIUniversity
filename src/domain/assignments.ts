@@ -13,8 +13,8 @@ export type AssignmentDeadlineState = "scheduled" | "due-soon" | "overdue";
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
-export const isAssignmentVisibleToStudent = (assignment: Assignment, studentGroup: string) =>
-  assignment.group === studentGroup && (assignment.status === "published" || assignment.status === "closed");
+export const isAssignmentVisibleToStudent = (assignment: Assignment, studentGroup: string, groupId?: string) =>
+  (groupId ? assignment.groupId === groupId : assignment.group === studentGroup) && (assignment.status === "published" || assignment.status === "closed");
 
 export const isSubmissionAllowed = (assignment: Assignment, now = new Date()) => {
   if (assignment.status !== "published") return false;

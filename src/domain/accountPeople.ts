@@ -101,7 +101,7 @@ export const replacePersonRecord = (state: AccountsDocument, person: Person, dra
   const changes: AccountChange[] = [];
   const accounts: PortalAccount[] = state.accounts.map(account => {
     if (account.personId !== person.id || account.id === excludedAccountId || account.name === next.name) return account;
-    changes.push({ id: `${eventId}:account:${changes.length}`, actorId, accountId: account.id, occurredAt, action: "details-changed", previousRole: account.role, nextRole: account.role, changes: [{ field: "name", before: account.name, after: next.name }] });
+    changes.push({ id: `${eventId}:account:${changes.length}`, actorId, accountId: account.id, occurredAt, action: "details-changed", previousRole: account.role, nextRole: account.role, accountRevisionAfter: account.revision + 1, changes: [{ field: "name", before: account.name, after: next.name }] });
     return { ...account, name: next.name, scheduleName: undefined, revision: account.revision + 1, updatedAt: occurredAt };
   });
   const event: PersonChange = { id: eventId, personId: person.id, actorId, occurredAt, action: "updated", snapshot: structuredClone(next) };

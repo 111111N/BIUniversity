@@ -67,3 +67,35 @@ export async function inspectArchivedTeachingAssignments(...args: Parameters<typ
     throw error;
   }
 }
+
+/** Preserve the original published/journal/version scope; drafts do not prove this dependency. */
+export async function hasArchivedTeachingReferences(schedule: ManagedScheduleSnapshot, signal?: AbortSignal): Promise<boolean> {
+  try {
+    const work = createBackupInspectionWork("поиска ссылок расписания на назначения", signal);
+    await work.step(0);
+    work.assertRecords(schedule.published.length + (schedule.publications?.length ?? 0));
+    let copies = schedule.journal.length;
+    work.assertRecords(copies);
+    for (const week of schedule.published) {
+      await work.step(); copies += week.lessons.length; work.assertRecords(copies);
+    }
+    for (const publication of schedule.publications ?? []) {
+      await work.step(); copies += publication.week.lessons.length; work.assertRecords(copies);
+    }
+    const lists = function* (): Generator<ManagedLesson[]> {
+      for (const week of schedule.published) yield week.lessons;
+      yield schedule.journal;
+      for (const publication of schedule.publications ?? []) yield publication.week.lessons;
+    };
+    for (const lessons of lists()) {
+      await work.step();
+      for (const lesson of lessons) {
+        await work.step(); if (lesson.teachingAssignmentId) return true;
+      }
+    }
+    return false;
+  } catch (error) {
+    if (!(error instanceof Error && error.name === "AbortError")) console.error("Не удалось проверить наличие архивных ссылок расписания на назначения преподавателей:", error);
+    throw error;
+  }
+}
