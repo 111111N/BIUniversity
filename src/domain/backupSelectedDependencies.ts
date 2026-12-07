@@ -11,6 +11,8 @@ import { SCHEDULE_TEMPLATES_KEY, type ScheduleTemplatesDocument } from "./schedu
 import type { AcademicPeriodsDocument } from "./academicPeriods";
 import type { BackupRecordEntries } from "./backupRecordComparison";
 import type { BackupDocumentIssue } from "./localBackupDocuments";
+import { ADMINISTRATIVE_DOCUMENTS_KEY, type AdministrativeDocumentsDocument } from "./administrativeDocumentTypes";
+import { IDENTITY_ATTESTATIONS_KEY, type IdentityAttestationsDocument } from "./identityAttestationTypes";
 import { addBackupText, BACKUP_LIMITS, checkBackupAbort, createBackupBudget, encodeBackupValue } from "./localBackup";
 import { canonicalBackupValue } from "./localBackupValidation";
 import { inspectArchivedGroupCalendars } from "./backupGroupCalendars";
@@ -43,7 +45,7 @@ export async function inspectSelectedBackupDependencies(archive: BackupRecordEnt
     const key = JSON.stringify([item.kind, item.code, item.recordId, item.referenceId]);
     if (seen.has(key)) return;
     if (issues.length >= BACKUP_LIMITS.records) throw new Error("Замечаний к выбранным зависимостям больше 25 000. Частичный результат не создан.");
-    const finding = { ...item, message: item.message.replace(/в архиве/gu, "в выбранном наборе").replace(/из архива/gu, "из проверяемого набора").replace(/завершения архива/gu, "момента проверки выбранных данных").replace(/после завершения резервной копии/gu, "после момента проверки выбранных данных").replace(/на дату архива/gu, "на момент проверки выбранных данных").replace(/дата завершения архива/gu, "момент проверки выбранных данных") };
+    const finding = { ...item, message: item.message.replace(/в том же архиве/gu, "в выбранном наборе").replace(/в архиве/gu, "в выбранном наборе").replace(/из архива/gu, "из проверяемого набора").replace(/завершения архива/gu, "момента проверки выбранных данных").replace(/после завершения резервной копии/gu, "после момента проверки выбранных данных").replace(/на дату архива/gu, "на момент проверки выбранных данных").replace(/дата завершения архива/gu, "момент проверки выбранных данных") };
     addBackupText(issueBudget, JSON.stringify(finding)); seen.add(key); issues.push(finding);
   };
   unavailable.forEach(issue);
@@ -74,10 +76,20 @@ export async function inspectSelectedBackupDependencies(archive: BackupRecordEnt
   const directories = selected.get(EDUCATION_DIRECTORIES_KEY) as EducationDirectoriesDocument | undefined, curricula = selected.get(CURRICULA_KEY) as CurriculaDocument | undefined;
   const calendars = selected.get(GROUP_CALENDARS_KEY) as GroupCalendarsDocument | undefined, teaching = selected.get(TEACHING_ASSIGNMENTS_KEY) as TeachingAssignmentsDocument | undefined;
   const rooms = selected.get(ROOMS_KEY) as RoomsDocument | undefined, templates = selected.get(SCHEDULE_TEMPLATES_KEY) as ScheduleTemplatesDocument | undefined;
-  for (const [kind, state, needed] of [["accounts", accounts.state, Boolean(periods?.history.length) || [...selected.values()].some(value => "history" in value && Array.isArray(value.history) && value.history.length > 0)], ["groups", groups.state, Boolean(curricula?.bindings.length || calendars?.calendars.length || teaching?.assignments.length)], ["subjects", subjects.state, Boolean(curricula?.plans.some(plan => plan.entries.length) || teaching?.assignments.length)], ["schedule", schedule.state, Boolean(rooms || templates || teaching)]] as const) {
+  for (const [kind, state, needed] of [["accounts", accounts.state, Boolean(periods?.history.length) || [...selected.values()].some(value => "history" in value && Array.isArray(value.history) && value.history.length > 0 || "events" in value && Array.isArray(value.events) && value.events.length > 0)], ["groups", groups.state, Boolean(curricula?.bindings.length || calendars?.calendars.length || teaching?.assignments.length)], ["subjects", subjects.state, Boolean(curricula?.plans.some(plan => plan.entries.length) || teaching?.assignments.length)], ["schedule", schedule.state, Boolean(rooms || templates || teaching)]] as const) {
     if (needed && state !== "compatible") issue({ kind, level: "review", code: `unresolved-selected-base-${kind}`, message: state === "invalid" ? "Базовый документ повреждён, неоднозначен или превышает предел проверки. Поддерживаемая версия не подставлялась из другого источника." : "Базовые документы источников различаются. Выбор отдельных карточек не подтверждает их полную историю, метаданные и связанные записи; требуется итоговое согласование." });
   }
   const accountIds = accounts.document && new Set(accounts.document.accounts.map(row => row.id)), groupIds = groups.document && new Set(groups.document.groups.map(row => row.id)), subjectIds = subjects.document && new Set(subjects.document.subjects.map(row => row.id));
+  const registry = selected.get(ADMINISTRATIVE_DOCUMENTS_KEY) as AdministrativeDocumentsDocument | undefined;
+  const attestations = selected.get(IDENTITY_ATTESTATIONS_KEY) as IdentityAttestationsDocument | undefined;
+  if (registry) {
+    const { inspectArchivedAdministrativeDocuments } = await import("./backupAdministrativeDocuments");
+    for (const finding of await inspectArchivedAdministrativeDocuments(registry, accounts.document, checkedAt, signal)) issue(finding);
+  }
+  if (attestations) {
+    const { inspectArchivedIdentityAttestations } = await import("./backupIdentityAttestations");
+    for (const finding of await inspectArchivedIdentityAttestations(attestations, accounts.document, registry, checkedAt, signal)) issue(finding);
+  }
   const assessments = selected.get(ASSESSMENTS_STORAGE_KEY) as AssessmentDocument | undefined;
   if (preferences) for (const finding of (await inspectBackupSettings(preferences, accounts.document?.accounts, signal)).issues) issue(finding);
   const accountHistory = accounts.document && await indexArchivedAccountHistory(accounts.document.history, signal);

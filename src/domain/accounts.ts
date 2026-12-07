@@ -5,6 +5,8 @@ import { isStudentBulkReceipt, type StudentBulkReceipt } from "./studentBulkRece
 import { isStudentEducationEvent, sameEducationState, type StudentEducationEvent, type EducationEventDetails } from "./studentEducationEvent";
 import type { Person, PersonChange } from "./personTypes";
 import { attachAccountPerson, migrateAccountPeople, synchronizeAccountPerson, validateAccountPeople } from "./accountPeople";
+import { isAccountActive } from "./accountAccessState";
+export { isAccountActive } from "./accountAccessState";
 
 export type UserRole = "teacher" | "student" | "configurator";
 export type AcademicMembership = { subjectId: string; groupIds: string[] };
@@ -19,7 +21,6 @@ export const copyAccountMemberships = (memberships: readonly AcademicMembership[
 
 export const ACCOUNT_ROLE_LABELS: Record<UserRole, string> = { teacher: "Преподаватель", student: "Студент", configurator: "Настройщик" };
 export const isUserRole = (value: unknown): value is UserRole => value === "teacher" || value === "student" || value === "configurator";
-export const isAccountActive = (account: Pick<CurrentUser, "status">) => account.status !== "blocked";
 type AccessAccount = Pick<CurrentUser, "id" | "role" | "status">;
 export const getAccountBlockRestriction = (account: AccessAccount, actorId: string, accounts: readonly AccessAccount[]) => {
   if (account.id === actorId) return "Нельзя заблокировать свою текущую учётную запись.";

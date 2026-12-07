@@ -1,0 +1,35 @@
+@use "../../styles/administration" as admin;
+@use "../../styles/variables" as *;
+@use "../../styles/mixins" as shared;
+.evidence { min-width: 0; border: 1px solid $color-border; border-radius: 12px; background: $color-panel; }
+.evidence > summary { padding: 16px; min-height: 48px; box-sizing: border-box; color: $color-text-light; font-weight: 600; cursor: pointer; }
+.evidence > summary:focus-visible { outline: 2px solid $color-link; outline-offset: 3px; border-radius: 12px; }
+.body { display: grid; gap: 14px; padding: 0 16px 16px; min-width: 0; }
+.body p { margin: 0; overflow-wrap: anywhere; line-height: 1.65; }
+.note, .notes { color: $color-text-secondary; font-size: 13px; line-height: 1.65; }
+.notes { margin: 0; padding-left: 20px; }
+.current { color: $color-text-light; }
+.error { @include admin.notice($color-error); padding: 12px; }
+.entries { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; min-width: 0; }
+.entries > li { border: 1px solid $color-border; border-radius: 10px; padding: 14px; background: $color-panel-muted; display: grid; gap: 12px; min-width: 0; }
+.entries header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; font-size: 13px; line-height: 1.65; color: $color-text-secondary; overflow-wrap: anywhere; }
+.entries strong { color: $color-text-light; }
+.entries dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.entries dt { color: $color-text-secondary; font-size: 13px; }
+.entries dd { margin: 4px 0 0; color: $color-text-light; overflow-wrap: anywhere; white-space: pre-wrap; }
+.pagination { display: flex; gap: 12px; align-items: center; justify-content: flex-end; color: $color-text-secondary; }
+.body > button, .error > button, .pagination > button, .actions > button, .notice > button, .choices > button, .entries > li > button { @include admin.button; }
+.form { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.field { display: grid; gap: 8px; }
+.field input, .field textarea { @include shared.input; width: 100%; min-height: 44px; box-sizing: border-box; }
+.field textarea { min-height: 100px; resize: vertical; }
+.documentPicker { display: grid; gap: 12px; border: 1px solid $color-control-border; border-radius: 10px; min-width: 0; padding: 14px; }
+.documentPicker legend { padding: 0 6px; }
+.choices { display: grid; gap: 8px; }
+.choices > button { display: grid; justify-content: stretch; text-align: left; gap: 4px; overflow-wrap: anywhere; }
+.choices > button[aria-pressed="true"] { border-color: $color-error; background: color-mix(in srgb, $color-error 12%, $color-panel); }
+.choices span { color: $color-text-secondary; font-size: 13px; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.notice { @include admin.notice($color-error); padding: 12px; display: grid; gap: 10px; }
+.srOnly { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+@media(max-width: 600px) { .entries dl { grid-template-columns: minmax(0, 1fr); } .pagination { justify-content: space-between; } }

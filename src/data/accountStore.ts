@@ -20,8 +20,17 @@ import { previewStudentBulk } from "../domain/studentBulk";
 import { migrateAccountPeople } from "../domain/accountPeople";
 import { applyPersonCommand, queryPeople, type PeopleQuery, type PersonCommand } from "../domain/people";
 import type { Person, PersonChange } from "../domain/personTypes";
+import { queryIdentityEvidence, type IdentityEvidenceQuery, type IdentityEvidencePage } from "../domain/identityEvidence";
 
 export const ACCOUNTS_STORAGE_KEY = "bi-university-accounts-v1";
+export const readIdentityTarget = (actorId: string, kind: IdentityEvidenceQuery["kind"], targetId: string) => {
+  const state = readDocument(), actor = state.accounts.find(row => row.id === actorId);
+  authorizeAccountCommand(state, { actorId, actorRevision: actor?.revision ?? 0, expectedRevision: state.revision });
+  if (kind !== "person-name" && kind !== "account-email") throw new Error("Неизвестный вид исторических сведений.");
+  const target = kind === "person-name" ? state.persons?.find(row => row.id === targetId) : state.accounts.find(row => row.id === targetId);
+  if (!target) throw new Error("Объект подтверждающих сведений недоступен. Обновите карточку.");
+  return { actorId, actorRevision: actor!.revision, accountsRevision: state.revision, kind, targetId, targetRevision: target.revision };
+};
 const CHANGE_EVENT = "bi-university-accounts-change";
 const teacherMemberships = ["theory-of-probability", "mathematical-statistics", "data-analysis", "discrete-mathematics"].map((subjectId) => ({ subjectId, groupIds: SUBJECT_GROUP_OFFERINGS.filter((entry) => entry.subjectId === subjectId).map((entry) => entry.groupId) }));
 export const createInitialAccountsDocument = (): AccountsDocument => ({ version: 1, revision: 0, history: [], accounts: [
@@ -64,6 +73,7 @@ const validateStudentGroup = (account: PortalAccount, previous?: PortalAccount) 
 };
 export type PeopleSnapshot = ReturnType<typeof queryPeople> & { revision: number; actorRevision: number; history: PersonChange[]; historyTotal: number };
 export interface AccountService {
+  identityEvidence(command: { actorId: string; query: IdentityEvidenceQuery }): Promise<IdentityEvidencePage>;
   listPeople(command: { actorId: string; query: PeopleQuery }): Promise<PeopleSnapshot>;
   savePerson(command: PersonCommand): Promise<Person>;
   listTeachers(command: { actorId: string; actorRevision: number; query: TeacherRegistryQuery }): Promise<TeacherRegistryResult>;
@@ -89,6 +99,13 @@ const fingerprintSource = async (source: string) => {
 };
 const importFingerprint = (request: StudentImportRequest) => fingerprintSource(studentImportSourceKey(request));
 export const accountService: AccountService = {
+  async identityEvidence(command) {
+    try {
+      const state = readDocument(), actor = state.accounts.find(row => row.id === command.actorId);
+      authorizeAccountCommand(state, { actorId: command.actorId, actorRevision: actor?.revision ?? 0, expectedRevision: state.revision });
+      return queryIdentityEvidence(state, command.query);
+    } catch (error) { console.error("Не удалось прочитать историю ФИО или почты:", error); throw error; }
+  },
   async listPeople(command) {
     try {
       const state = readDocument(), actor = state.accounts.find(row => row.id === command.actorId);

@@ -8,11 +8,19 @@ import { decodeRooms, ROOMS_KEY } from "./rooms";
 import { decodeScheduleTemplates, SCHEDULE_TEMPLATES_KEY } from "./scheduleTemplates";
 import type { DocumentSelectionDefinition } from "./backupDocumentSelection";
 import type { BackupDocumentKind } from "./localBackupDocuments";
+import { ADMINISTRATIVE_DOCUMENTS_KEY } from "./administrativeDocumentTypes";
+import { IDENTITY_ATTESTATIONS_KEY } from "./identityAttestationTypes";
+import { decodeAdministrativeDocuments } from "./administrativeDocuments";
+import { decodeIdentityAttestations } from "./identityAttestations";
 
 const KINDS = new Map<string, BackupDocumentKind>([[EDUCATION_DIRECTORIES_KEY, "educationDirectories"], [CURRICULA_KEY, "curricula"], [GROUP_CALENDARS_KEY, "groupCalendars"], [TEACHING_ASSIGNMENTS_KEY, "teachingAssignments"], [ROOMS_KEY, "rooms"], [SCHEDULE_TEMPLATES_KEY, "scheduleTemplates"]]);
 export const getBackupSelectionDocumentKind = (key: string) => KINDS.get(key);
+KINDS.set(ADMINISTRATIVE_DOCUMENTS_KEY, "administrativeDocuments");
+KINDS.set(IDENTITY_ATTESTATIONS_KEY, "identityAttestations");
 
 export const BACKUP_SELECTION_DOCUMENTS: readonly DocumentSelectionDefinition[] = [
+  { key: ADMINISTRATIVE_DOCUMENTS_KEY, prefix: "bi-university-administrative-documents-", label: "Документы, приказы и их история", decode: decodeAdministrativeDocuments, collections: [{ name: "documents", recordCollection: "administrative-documents" }, { name: "history", recordCollection: "administrative-document-history" }] },
+  { key: IDENTITY_ATTESTATIONS_KEY, prefix: "bi-university-identity-attestations-", label: "Сведения о ФИО/почте по документам", decode: decodeIdentityAttestations, historyName: "events", collections: [{ name: "events", recordCollection: "identity-attestation-events" }] },
   { key: EDUCATION_DIRECTORIES_KEY, prefix: "bi-university-education-directories-", label: "Программы и формы обучения", decode: decodeEducationDirectories, collections: [{ name: "programs", recordCollection: "education-programs" }, { name: "forms", recordCollection: "study-forms" }, { name: "history", recordCollection: "education-directory-history" }] },
   { key: CURRICULA_KEY, prefix: "bi-university-curricula-", label: "Планы и назначения групп", decode: decodeCurricula, collections: [{ name: "plans", recordCollection: "curriculum-plans" }, { name: "bindings", recordCollection: "group-curricula", id: row => (row as GroupCurriculum).group.id }, { name: "history", recordCollection: "curriculum-history" }] },
   { key: GROUP_CALENDARS_KEY, prefix: "bi-university-group-calendars-", label: "Календари групп", decode: decodeGroupCalendars, collections: [{ name: "calendars", recordCollection: "group-calendars" }, { name: "history", recordCollection: "group-calendar-history" }] },

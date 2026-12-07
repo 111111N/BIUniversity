@@ -8,6 +8,7 @@ import { assertCompleteLearningComparison } from "../domain/backupLearningCompar
 import { assertCompleteScheduleComparison } from "../domain/backupScheduleComparison";
 import { assertCompleteScheduleCatalogComparison } from "../domain/backupScheduleCatalogComparison";
 import { assertCompleteAcademicComparison } from "../domain/backupAcademicComparison";
+import { assertCompleteRegistryComparison } from "../domain/backupRegistryComparison";
 import { assertCompleteJournalComparison, assertCompleteJournalSnapshotComparison } from "../domain/backupJournalComparison";
 import { assessBackupRestoreAdmission } from "../domain/backupRestoreAdmission";
 import { assertCompleteNotificationComparison } from "../domain/backupNotificationComparison";
@@ -43,6 +44,14 @@ export const prepareBackupInspectionReport = (
     if (report.scheduleComparison) assertCompleteScheduleComparison(report.scheduleComparison);
     if (report.scheduleCatalogComparison) assertCompleteScheduleCatalogComparison(report.scheduleCatalogComparison);
     if (report.academicComparison) assertCompleteAcademicComparison(report.academicComparison);
+    if (report.registryComparison) assertCompleteRegistryComparison(report.registryComparison);
+    else if (report.documents.checks.some(check => ["administrativeDocuments", "identityAttestations"].includes(check.kind) && check.status !== "absent")
+      || report.comparison.differences.some(difference => {
+        const reference = difference.reference;
+        return reference?.storage === "localStorage" && ["bi-university-administrative-documents-", "bi-university-identity-attestations-"].some(prefix => reference.key.startsWith(prefix));
+      })) {
+      throw new Error("В отчёте отсутствует сравнение реестров. Проверьте архив заново; неполный отчёт не скачан.");
+    }
     if (report.journalComparison) assertCompleteJournalComparison(report.journalComparison);
     if (report.journalSnapshotComparison) assertCompleteJournalSnapshotComparison(report.journalSnapshotComparison);
     if (report.notificationComparison) assertCompleteNotificationComparison(report.notificationComparison);
@@ -57,6 +66,7 @@ export const prepareBackupInspectionReport = (
       assessmentComparison: report.assessmentComparison,
       scheduleCatalogComparison: report.scheduleCatalogComparison,
       academicComparison: report.academicComparison,
+      registryComparison: report.registryComparison,
     };
     const blob = new Blob([JSON.stringify(body, null, 2)], { type: "application/json;charset=utf-8" });
     if (blob.size > BACKUP_LIMITS.archiveBytes) throw new Error("Отчёт превышает лимит 128 МиБ. Частичный файл не скачан.");

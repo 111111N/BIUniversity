@@ -1,6 +1,7 @@
 import { useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import Card from "../../components/Card";
+import IdentityEvidence from "../../components/IdentityEvidence";
 import SearchField from "../../components/SearchField";
 import RecordEditor, { RecordEditorActions } from "../../components/RecordEditor";
 import { useRole } from "../../components/RoleContext";
@@ -21,6 +22,7 @@ function PeopleWorkspace({ actorId }: { actorId: string }) {
   const { requestAction } = useUnsavedChangesGuard();
   const source = usePeopleQuery(actorId, editor?.person ? "" : query, page, editor?.person?.id);
   const snapshot = source.snapshot;
+  const personAccounts = snapshot?.accounts.filter(account => account.personId === editor?.person?.id) ?? [];
   const dirty = Boolean(editor && JSON.stringify(editor.draft) !== JSON.stringify(editor.initial));
   useUnsavedChangesWarning(dirty || busy);
   const stale = Boolean(editor && snapshot && (snapshot.revision !== editor.context.expectedRevision || snapshot.actorRevision !== editor.context.actorRevision));
@@ -62,7 +64,7 @@ function PeopleWorkspace({ actorId }: { actorId: string }) {
         </fieldset>
         <RecordEditorActions label="Сохранить человека" disabled={locked || !valid || Boolean(editor.person && !dirty)} busy={busy} onCancel={close} />
       </form>
-      {editor.person && <><p className={styles.note}>personId: {editor.person.id}{editor.person.legacyAccountId ? " · перенесён из существующей учётной записи" : ""}</p><h3>История человека</h3>{snapshot?.historyTotal ? <><p className={styles.note}>Последние {snapshot.history.length} из {snapshot.historyTotal} событий</p><ol className={styles.history}>{snapshot.history.map(event => <li key={event.id}>{new Date(event.occurredAt).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" })} (Москва) · {event.action === "created" ? "Создан" : "Изменён"} · {event.snapshot.name}{event.snapshot.externalReference ? ` · ${event.snapshot.externalReference.source}: ${event.snapshot.externalReference.value}` : ""}</li>)}</ol></> : <p className={styles.note}>Сохранённых событий нет. Ранняя история не восстанавливалась предположениями.</p>}</>}
+      {editor.person && <><p className={styles.note}>personId: {editor.person.id}{editor.person.legacyAccountId ? " · перенесён из существующей учётной записи" : ""}</p><IdentityEvidence actorId={actorId} kind="person-name" targetId={editor.person.id} />{personAccounts.length > 0 && <section><h3>Контакты по учётным записям</h3><p className={styles.note}>История почты хранится отдельно для каждого входа.</p><ul>{personAccounts.slice(0, 20).map(account => <li key={account.id}><Link to={`/admin/accounts?account=${encodeURIComponent(account.id)}&mode=history`}>{ACCOUNT_ROLE_LABELS[account.role]} · {account.login} · история почты</Link></li>)}</ul>{personAccounts.length > 20 && <p className={styles.note}>Показаны первые 20 из {personAccounts.length} учётных записей. <Link to="/admin/accounts">Открыть полный реестр</Link></p>}</section>}</>}
     </RecordEditor> : <>
       <Card className={styles.toolbar}><SearchField label="Поиск людей по имени, personId или внешнему ID" value={query} onChange={value => { setQuery(value.slice(0, 256)); setPage(1); }} placeholder="" /><div className={styles.actions}><span className={styles.note}>{snapshot ? `Людей: ${snapshot.total}` : ""}</span><button type="button" disabled={!snapshot || source.loading || query.trim().length < 2} onClick={() => open()}>Добавить человека</button></div><p className={styles.note}>Перед добавлением введите имя или ID в поиск и проверьте найденные записи.</p></Card>
       <div className={styles.list}>{snapshot?.items.map(person => <Card key={person.id} className={styles.card}><h2>{person.name}</h2><p className={styles.note}>{person.id}</p>{person.externalReference && <p>{person.externalReference.source}: {person.externalReference.value}</p>}<div className={styles.actions}><button type="button" onClick={() => open(person)}>Карточка человека</button><Link to={`/admin/accounts?create=student&person=${encodeURIComponent(person.id)}`}>Создать учётную запись</Link></div>{snapshot.accounts.some(account => account.personId === person.id) ? <ul>{snapshot.accounts.filter(account => account.personId === person.id).map(account => <li key={account.id}><Link to={`/admin/accounts?account=${encodeURIComponent(account.id)}`}>{ACCOUNT_ROLE_LABELS[account.role]} · {account.login}</Link></li>)}</ul> : <p className={styles.note}>Учётных записей нет. Вход не создан.</p>}</Card>)}</div>

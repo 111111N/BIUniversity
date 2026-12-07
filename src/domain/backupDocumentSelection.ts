@@ -5,6 +5,7 @@ import type { BackupRecordEntries } from "./backupRecordComparison";
 export interface DocumentRecordChoice { collection: string; id: string; version: "archive" | "browser" }
 export interface DocumentSelectionDefinition {
   key: string; prefix: string; label: string; decode(raw: string): object;
+  historyName?: "history" | "events";
   collections: readonly { name: string; recordCollection: string; id?(row: object): string }[];
 }
 export interface DocumentSelectionReview {
@@ -13,12 +14,14 @@ export interface DocumentSelectionReview {
   revisions: { archive: number | null; browser: number | null; candidate?: number }; records?: Record<string, number>;
   issues: { code: "invalid-source" | "invalid-choice" | "unresolved-conflicts" | "incompatible-history" | "inconsistent-selection"; message: string }[];
 }
-interface State { revision: number; history: object[]; [key: string]: unknown }
+interface State { revision: number; [key: string]: unknown }
 interface Entry { row: object; fingerprint: string }
 const identity = (collection: string, id: string) => JSON.stringify([collection, id]);
 
 /** Structural preflight only. Do not discard source-only rows or invent a merged audit timeline. */
 export async function resolveBackupDocumentSelection(archive: BackupRecordEntries, browser: BackupRecordEntries, choices: readonly DocumentRecordChoice[], definition: DocumentSelectionDefinition, signal?: AbortSignal): Promise<{ review: DocumentSelectionReview; document?: object }> {
+  const historyName = definition.historyName ?? "history";
+  const historyOf = (state: State) => state[historyName] as object[];
   const review: DocumentSelectionReview = { scope: "local-document-structure", key: definition.key, label: definition.label, status: "blocked", counts: { same: 0, archiveOnly: 0, browserOnly: 0, conflicts: 0, unresolved: 0 }, revisions: { archive: null, browser: null }, issues: [] };
   const reject = (code: DocumentSelectionReview["issues"][number]["code"], message: string) => { review.issues.push({ code, message }); return { review }; };
   const textBudget = createBackupBudget(), valueBudget = createBackupBudget(); let steps = 0;
@@ -68,19 +71,19 @@ export async function resolveBackupDocumentSelection(archive: BackupRecordEntrie
       }
     }
     arrays.set(collection.name, [...selected.values()].map(entry => entry.row));
-    if (collection.name === "history" && !review.counts.unresolved) {
-      const matches = (source: State | null, indexed: Map<string, Entry>) => source && source.history.length === selected.size && source.history.every(event => { const id = (event as { id: string }).id; return selected.get(id)?.fingerprint === indexed.get(id)?.fingerprint; });
+    if (collection.name === historyName && !review.counts.unresolved) {
+      const matches = (source: State | null, indexed: Map<string, Entry>) => source && historyOf(source).length === selected.size && historyOf(source).every(event => { const id = (event as { id: string }).id; return selected.get(id)?.fingerprint === indexed.get(id)?.fingerprint; });
       historySource = matches(right, b) ? right : matches(left, a) ? left : null;
       if (!historySource) return reject("incompatible-history", "Выбранные события не образуют полную историю одного источника. Слияние ветвей и перенумерация не выполнялись; записи только из браузера не отброшены.");
-      const positions = new Map(historySource.history.map((event, position) => [(event as { id: string }).id, position]));
-      for (const [source, indexed] of [[left, a], [right, b]] as const) if (source?.history.some((event, position) => { const id = (event as { id: string }).id; return selected.get(id)?.fingerprint === indexed.get(id)?.fingerprint && positions.get(id) !== position; })) return reject("incompatible-history", "Общие события имеют разные позиции в источниках. Требуется согласование полной истории; порядок не был выбран автоматически.");
+      const positions = new Map(historyOf(historySource).map((event, position) => [(event as { id: string }).id, position]));
+      for (const [source, indexed] of [[left, a], [right, b]] as const) if (source && historyOf(source).some((event, position) => { const id = (event as { id: string }).id; return selected.get(id)?.fingerprint === indexed.get(id)?.fingerprint && positions.get(id) !== position; })) return reject("incompatible-history", "Общие события имеют разные позиции в источниках. Требуется согласование полной истории; порядок не был выбран автоматически.");
     }
   }
   if (review.counts.unresolved) return reject("unresolved-conflicts", "Просмотрите все различающиеся карточки и события этого документа и выберите версии.");
   if (used.size !== choices.length) return reject("invalid-choice", "В выборе остался неподтверждённый конфликт. Проверьте архив заново.");
   if (!historySource) return reject("incompatible-history", "Полная история выбранного документа не подтверждена.");
   const candidate = structuredClone(historySource);
-  for (const [collection, rows] of arrays) candidate[collection] = collection === "history" ? structuredClone(historySource.history) : rows;
+  for (const [collection, rows] of arrays) candidate[collection] = collection === historyName ? structuredClone(historyOf(historySource)) : rows;
   try { definition.decode(JSON.stringify(candidate)); }
   catch { return reject("inconsistent-selection", "Карточки, ревизии, связи или снимки до/после не согласованы с выбранной историей. Данные автоматически не исправлялись."); }
   checkBackupAbort(signal); review.status = "consistent"; review.revisions.candidate = candidate.revision; review.records = Object.fromEntries([...arrays].map(([name, rows]) => [name, rows.length]));

@@ -16,6 +16,7 @@ import { createBackupMaterialAreaComparison } from "../domain/backupMaterialArea
 import { compareBackupAssessmentRecords, type BackupAssessmentComparison } from "../domain/backupAssessmentComparison";
 import { compareBackupScheduleCatalogRecords, type BackupScheduleCatalogComparison } from "../domain/backupScheduleCatalogComparison";
 import { compareBackupAcademicRecords, type BackupAcademicComparison } from "../domain/backupAcademicComparison";
+import { compareBackupRegistryRecords, type BackupRegistryComparison } from "../domain/backupRegistryComparison";
 import { assertCompleteBackupDocumentReview } from "../domain/backupDocumentReviewIntegrity";
 import { captureBackupDatabaseSnapshot, fingerprintBackupDatabaseSnapshot } from "./localBackupDatabaseSnapshot";
 export type { BackupDifference, BackupDifferenceKind } from "../domain/backupComparison";
@@ -36,6 +37,7 @@ export interface BackupInspection {
   assessmentComparison?: BackupAssessmentComparison;
   scheduleCatalogComparison?: BackupScheduleCatalogComparison;
   academicComparison?: BackupAcademicComparison;
+  registryComparison?: BackupRegistryComparison;
 }
 export interface BackupInspectionCommand extends BackupCommand { file: File }
 const areaNames: Record<string, string> = {
@@ -91,6 +93,7 @@ export const createBackupInspectionService = (dependencies: BackupDependencies) 
       const scheduleComparison = await compareBackupScheduleRecords(archive.localStorage, before, command.signal);
       const scheduleCatalogComparison = await compareBackupScheduleCatalogRecords(archive.localStorage, before, command.signal);
       const academicComparison = await compareBackupAcademicRecords(archive.localStorage, before, command.signal);
+      const registryComparison = await compareBackupRegistryRecords(archive.localStorage, before, command.signal);
       const journalComparison = await compareBackupJournalRecords(archive.localStorage, before, command.signal);
       const journalSnapshotComparison = await compareBackupJournalSnapshotRecords(archive.localStorage, before, command.signal);
       const notificationComparison = await compareBackupNotificationRecords(archive.localStorage, before, command.signal);
@@ -161,7 +164,7 @@ export const createBackupInspectionService = (dependencies: BackupDependencies) 
       const latest = await dependencies.listDatabases(); checkBackupAbort(command.signal); dependencies.authorize(command);
       if (JSON.stringify(before) !== JSON.stringify(capturePortalStorage(dependencies.storage)) || databaseInventory(available) !== databaseInventory(latest)) throw new Error("Текущие данные изменились во время сравнения. Завершите редактирование в других вкладках и повторите проверку.");
       warnings.push("Файловые базы повторно сверены отдельными чтениями. Это не общий атомарный снимок: перед будущим применением потребуется новая проверка всех источников.");
-      const inspection: BackupInspection = { actor: { id: command.actorId, revision: command.actorRevision }, filename: command.file.name, source: archive.source, completedAt: archive.completedAt, inspectedAt: new Date().toISOString(), sha256, totals: archive.totals, warnings, documents, comparison, plannerComparison, catalogComparison, accountComparison, learningComparison, scheduleComparison, scheduleCatalogComparison, academicComparison, journalComparison, journalSnapshotComparison, notificationComparison, assessmentComparison };
+      const inspection: BackupInspection = { actor: { id: command.actorId, revision: command.actorRevision }, filename: command.file.name, source: archive.source, completedAt: archive.completedAt, inspectedAt: new Date().toISOString(), sha256, totals: archive.totals, warnings, documents, comparison, plannerComparison, catalogComparison, accountComparison, learningComparison, scheduleComparison, scheduleCatalogComparison, academicComparison, registryComparison, journalComparison, journalSnapshotComparison, notificationComparison, assessmentComparison };
       if (currentGeneration !== generation) throw new DOMException("Проверка заменена новым файлом.", "AbortError");
       bindBackupInspectionPreview(inspection, command.file, before, fileSnapshots);
       previous = inspection;

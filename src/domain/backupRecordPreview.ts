@@ -12,11 +12,12 @@ import { compareBackupNotificationRecords, getNotificationBackupDefinition } fro
 import { ASSESSMENT_COMPARISON_LABELS, getAssessmentBackupDefinition } from "./backupAssessmentComparison";
 import { getScheduleCatalogBackupDefinition, SCHEDULE_CATALOG_COMPARISON_LABELS } from "./backupScheduleCatalogComparison";
 import { ACADEMIC_COMPARISON_LABELS, getAcademicBackupDefinition } from "./backupAcademicComparison";
+import { REGISTRY_COMPARISON_LABELS, getRegistryBackupDefinition } from "./backupRegistryComparison";
 
 type RecordPreviewReference = Extract<BackupDifferenceReference, { storage: "localStorage-record" | "localStorage-child-record" | "localStorage-journal-record" }>;
 export type BackupPreviewReference = RecordPreviewReference | Extract<BackupDifferenceReference, { storage: "localStorage" }>;
 export interface BackupRecordPreview { reference: BackupPreviewReference | Extract<BackupDifferenceReference, { storage: "indexedDB" }>; collectionLabel: string; rows: { field: string; label: string; archive: string; browser: string }[]; hasUnpreviewedFields: boolean; mode?: "file-metadata"; checkedAt?: string }
-const definitionFor = (collection: string) => getPlannerBackupDefinition(collection) ?? getAccountBackupDefinition(collection) ?? getCatalogBackupDefinition(collection) ?? getLearningBackupDefinition(collection) ?? getScheduleBackupDefinition(collection) ?? getJournalBackupDefinition(collection) ?? getNotificationBackupDefinition(collection) ?? getAssessmentBackupDefinition(collection) ?? getScheduleCatalogBackupDefinition(collection) ?? getAcademicBackupDefinition(collection);
+const definitionFor = (collection: string) => getPlannerBackupDefinition(collection) ?? getAccountBackupDefinition(collection) ?? getCatalogBackupDefinition(collection) ?? getLearningBackupDefinition(collection) ?? getScheduleBackupDefinition(collection) ?? getJournalBackupDefinition(collection) ?? getNotificationBackupDefinition(collection) ?? getAssessmentBackupDefinition(collection) ?? getScheduleCatalogBackupDefinition(collection) ?? getAcademicBackupDefinition(collection) ?? getRegistryBackupDefinition(collection);
 export const canPreviewBackupDifference = (difference: BackupDifference): difference is BackupDifference & { reference: BackupPreviewReference } => {
   const reference = difference.reference;
   if (difference.kind !== "different" || !reference) return false;
@@ -65,7 +66,7 @@ export const readBackupRecordPreview = async (archive: BackupRecordEntries, brow
     return definition.collection === "submission-attempts" ? definition.project(rows[0]) : rows[0];
   };
   const before = read(archive, "archive"), after = read(browser, "browser");
-  const labels: Record<string, string> = getAcademicBackupDefinition(definition.collection) ? ACADEMIC_COMPARISON_LABELS : getScheduleCatalogBackupDefinition(definition.collection) ? SCHEDULE_CATALOG_COMPARISON_LABELS : definition.collection === "notifications" ? NOTIFICATION_LABELS
+  const labels: Record<string, string> = getRegistryBackupDefinition(definition.collection) ? REGISTRY_COMPARISON_LABELS : getAcademicBackupDefinition(definition.collection) ? ACADEMIC_COMPARISON_LABELS : getScheduleCatalogBackupDefinition(definition.collection) ? SCHEDULE_CATALOG_COMPARISON_LABELS : definition.collection === "notifications" ? NOTIFICATION_LABELS
     : getAssessmentBackupDefinition(definition.collection) ? { ...ASSESSMENT_COMPARISON_LABELS, ...(definition.collection.startsWith("assessment-correction") ? { reason: "Причина исправления" } : {}) } : definition.collection === "journal-students" ? { ...LABELS, attendance: "Отметки посещаемости", grades: "Оценки" } : definition.collection === "subject-history" ? { ...LABELS, origin: "Происхождение снимка" } : definition.collection.startsWith("schedule-") ? { ...LABELS, ...SCHEDULE_CATALOG_COMPARISON_LABELS } : LABELS;
   const rows = confirmed.fields.filter(field => field !== "other").map(field => ({ field, label: labels[field] ?? "Реквизиты", archive: text(before, field), browser: text(after, field) }));
   if (JSON.stringify(rows).length * 2 > 128 * 1024) throw new Error("Значения слишком велики для просмотра. Частичный текст не показан; сохраните исходный архив для отдельного разбора.");

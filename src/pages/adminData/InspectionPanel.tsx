@@ -16,6 +16,8 @@ import JournalSnapshotComparisonReview from "./JournalSnapshotComparisonReview";
 import RestoreAdmissionReview from "./RestoreAdmissionReview";
 import NotificationComparisonReview from "./NotificationComparisonReview";
 import AssessmentComparisonReview from "./AssessmentComparisonReview";
+import RegistryComparisonReview from "./RegistryComparisonReview";
+import { getUncheckedRegistryDocuments } from "../../domain/backupRegistryComparison";
 import { getUncheckedAssessmentDocuments } from "../../domain/backupAssessmentComparison";
 import ScheduleCatalogComparisonReview from "./ScheduleCatalogComparisonReview";
 import { getUncheckedScheduleCatalogDocuments } from "../../domain/backupScheduleCatalogComparison";
@@ -41,6 +43,7 @@ export default function InspectionPanel({ file, busy, progress, error, result, u
     { count: uncheckedCatalogs, label: "Каталоги не сравнены" },
     { count: result?.scheduleCatalogComparison ? getUncheckedScheduleCatalogDocuments(result.scheduleCatalogComparison) : 0, label: "Аудитории, шаблоны или архив публикаций не сравнены" },
     { count: result?.academicComparison ? getUncheckedAcademicDocuments(result.academicComparison) : 0, label: "Учебные справочники или их история не сравнены" },
+    { count: result?.registryComparison ? getUncheckedRegistryDocuments(result.registryComparison) : 0, label: "Документы или ранние сведения не сравнены" },
     { count: uncheckedAccounts, label: "Документы учёток не сравнены" },
     { count: uncheckedLearning, label: "Списки заданий и ответов сравнены не полностью" },
     { count: result?.scheduleComparison ? getUncheckedScheduleDocuments(result.scheduleComparison) : 0, label: "Документы расписания не сравнены" },
@@ -93,7 +96,8 @@ export default function InspectionPanel({ file, busy, progress, error, result, u
       {result.scheduleComparison && <ScheduleComparisonReview key={`schedule:${result.sha256}:${result.inspectedAt}`} review={result.scheduleComparison} />}
       {result.scheduleCatalogComparison && <ScheduleCatalogComparisonReview key={`schedule-catalog:${result.sha256}:${result.inspectedAt}`} review={result.scheduleCatalogComparison} />}
       {result.academicComparison && <AcademicComparisonReview key={`academic:${result.sha256}:${result.inspectedAt}`} review={result.academicComparison} inspection={result} />}
-      {(result.academicComparison && [result.academicComparison.programs, result.academicComparison.plans, result.academicComparison.calendars, result.academicComparison.teaching].some(section => section.counts.documents > 0) || result.scheduleCatalogComparison && [result.scheduleCatalogComparison.rooms, result.scheduleCatalogComparison.templates].some(section => section.counts.documents > 0)) && <DocumentSelectionReview key={`document-selection:${result.sha256}:${result.inspectedAt}`} inspection={result} />}
+      {result.registryComparison && <RegistryComparisonReview key={`registry:${result.sha256}:${result.inspectedAt}`} review={result.registryComparison} />}
+      {(result.academicComparison && [result.academicComparison.programs, result.academicComparison.plans, result.academicComparison.calendars, result.academicComparison.teaching].some(section => section.counts.documents > 0) || result.scheduleCatalogComparison && [result.scheduleCatalogComparison.rooms, result.scheduleCatalogComparison.templates].some(section => section.counts.documents > 0) || result.registryComparison && [result.registryComparison.documents, result.registryComparison.attestations].some(section => section.counts.documents > 0)) && <DocumentSelectionReview key={`document-selection:${result.sha256}:${result.inspectedAt}`} inspection={result} />}
       {result.journalComparison && <JournalComparisonReview key={`journal:${result.sha256}:${result.inspectedAt}`} review={result.journalComparison} />}
       {result.journalSnapshotComparison && <JournalSnapshotComparisonReview key={`journal-snapshot:${result.sha256}:${result.inspectedAt}`} review={result.journalSnapshotComparison} />}
       {result.notificationComparison && <NotificationComparisonReview key={`notifications:${result.sha256}:${result.inspectedAt}`} review={result.notificationComparison} />}

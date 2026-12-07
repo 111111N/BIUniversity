@@ -39,6 +39,7 @@ const AdminSubjects = lazy(() => import("./pages/adminSubjects"));
 const AdminGroups = lazy(() => import("./pages/adminGroups"));
 const AdminPeriods = lazy(() => import("./pages/adminPeriods"));
 const AdminPrograms = lazy(() => import("./pages/adminPrograms"));
+const AdminDocuments = lazy(() => import("./pages/adminDocuments"));
 const AdminCurricula = lazy(() => import("./pages/adminPrograms/Curricula"));
 const AdminCalendars = lazy(() => import("./pages/adminPrograms/Calendars"));
 const AdminTeachingAssignments = lazy(() => import("./pages/adminPrograms/TeachingAssignments"));
@@ -90,6 +91,7 @@ const LayoutWithNav = () => {
                     <Route path="/admin/groups" element={<RoleRoute allow="configurator"><AdminGroups /></RoleRoute>} />
                     <Route path="/admin/periods" element={<RoleRoute allow="configurator"><AdminPeriods /></RoleRoute>} />
                     <Route path="/admin/programs" element={<RoleRoute allow="configurator"><AdminPrograms /></RoleRoute>} />
+                    <Route path="/admin/documents" element={<RoleRoute allow="configurator"><AdminDocuments /></RoleRoute>} />
                     <Route path="/admin/curricula" element={<RoleRoute allow="configurator"><AdminCurricula /></RoleRoute>} />
                     <Route path="/admin/calendars" element={<RoleRoute allow="configurator"><AdminCalendars /></RoleRoute>} />
                     <Route path="/admin/teaching" element={<RoleRoute allow="configurator"><AdminTeachingAssignments /></RoleRoute>} />

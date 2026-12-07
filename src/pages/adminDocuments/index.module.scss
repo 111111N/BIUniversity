@@ -1,0 +1,20 @@
+@use "../../styles/administration" as admin;
+@use "../../styles/mixins" as shared;
+@use "../../styles/variables" as *;
+.page { @include admin.workspace; display: grid; gap: 20px; }
+.stack, .list, .card, .details { display: grid; gap: 16px; min-width: 0; }
+.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; min-width: 0; }
+.actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.actions button, .card > button, .error button, .notice button, .panel button { @include admin.button; }
+.actions .primary { @include admin.primary; margin-left: auto; }
+.card { overflow-wrap: anywhere; h2 { margin: 0; font-size: 18px; } p { margin: 0; } > button { justify-self: start; } }
+.note { color: $color-text-secondary; font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
+.error { @include admin.notice($color-error); padding: 14px; border-radius: 10px; }
+.notice { @include admin.notice($color-link); padding: 14px; border-radius: 10px; }
+.field { display: grid; gap: 8px; min-width: 0; input, textarea { @include shared.input; } textarea { resize: vertical; min-height: 100px; } }
+.fields { border: 0; margin: 0; padding: 0; display: grid; gap: 16px; min-width: 0; legend { margin-bottom: 12px; font-weight: 600; } }
+.panel { min-width: 0; > .stack, > .details { padding-top: 16px; } }
+.subjects { padding: 0; margin: 0; list-style: none; display: grid; gap: 10px; li { display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid $color-border; padding: 10px 0; > span { min-width: 0; overflow-wrap: anywhere; } small { display: block; color: $color-text-secondary; } button { flex-shrink: 0; } } }
+.details { overflow-wrap: anywhere; dl { display: grid; gap: 12px; margin: 0; > div { display: grid; grid-template-columns: minmax(110px, 1fr) minmax(0, 3fr); gap: 16px; } dt { color: $color-text-secondary; } dd { margin: 0; white-space: pre-wrap; } } h3 { margin: 0; font-size: 16px; } }
+.history { display: grid; gap: 24px; padding-left: 24px; overflow-wrap: anywhere; li > .panel { margin-top: 10px; } }
+@media(max-width: 620px) { .grid { grid-template-columns: minmax(0, 1fr); } .details dl > div { grid-template-columns: minmax(0, 1fr); gap: 4px; } .subjects li { align-items: flex-start; flex-wrap: wrap; } }

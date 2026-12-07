@@ -36,6 +36,8 @@ import { createBackupIssueCollector } from "./backupIssueCollector";
 import { inspectArchivedFileSchemaCoverage } from "./backupFileSchemaCoverage";
 import { inspectArchivedScheduleCalendars } from "./backupScheduleCalendars";
 import { inspectArchivedAcademicPeriodCalendars } from "./backupAcademicPeriodCalendars";
+import { ADMINISTRATIVE_DOCUMENTS_KEY } from "./administrativeDocumentTypes";
+import { IDENTITY_ATTESTATIONS_KEY } from "./identityAttestationTypes";
 
 export const BACKUP_CORE_DOCUMENTS = {
   accounts: { key: "bi-university-accounts-v1", prefix: "bi-university-accounts-", label: "Учётные записи" },
@@ -58,7 +60,11 @@ export const BACKUP_SCHEDULE_DOCUMENTS = {
   scheduleTemplates: { key: SCHEDULE_TEMPLATES_KEY, prefix: "bi-university-schedule-templates-", label: "Именованные шаблоны расписания" },
   rooms: { key: ROOMS_KEY, prefix: "bi-university-rooms-", label: "Аудитории" },
 } as const;
-const STATIC_BACKUP_DOCUMENTS = { ...BACKUP_CORE_DOCUMENTS, ...BACKUP_LEARNING_DOCUMENTS, ...BACKUP_PERIOD_DOCUMENTS, ...BACKUP_SCHEDULE_DOCUMENTS };
+export const BACKUP_REGISTRY_DOCUMENTS = {
+  identityAttestations: { key: IDENTITY_ATTESTATIONS_KEY, prefix: "bi-university-identity-attestations-", label: "Сведения о ФИО и почте по документам" },
+  administrativeDocuments: { key: ADMINISTRATIVE_DOCUMENTS_KEY, prefix: "bi-university-administrative-documents-", label: "Документы и приказы" },
+} as const;
+const STATIC_BACKUP_DOCUMENTS = { ...BACKUP_CORE_DOCUMENTS, ...BACKUP_LEARNING_DOCUMENTS, ...BACKUP_PERIOD_DOCUMENTS, ...BACKUP_SCHEDULE_DOCUMENTS, ...BACKUP_REGISTRY_DOCUMENTS };
 export const BACKUP_DOCUMENTS = { ...STATIC_BACKUP_DOCUMENTS, ...BACKUP_JOURNAL_DOCUMENTS, ...BACKUP_PLANNER_DOCUMENTS, ...BACKUP_NOTIFICATION_DOCUMENTS, ...BACKUP_SETTINGS_DOCUMENTS, ...BACKUP_MESSAGING_DOCUMENTS, ...BACKUP_MATERIAL_DOCUMENTS, ...BACKUP_ASSESSMENT_DOCUMENTS };
 export type BackupDocumentKind = keyof typeof BACKUP_DOCUMENTS;
 export interface BackupDocumentBaseline { groupIds: readonly string[]; requiredSubjectIds: readonly string[] }
@@ -121,6 +127,9 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
     }
   }
   const accounts: AccountsDocument | undefined = await read("accounts", decodeAccountsDocument);
+  checkBackupAbort(signal);
+  const { inspectBackupRegistries } = await import("./backupRegistryChecks");
+  await inspectBackupRegistries(read, (kind, count) => { result.checks.find(row => row.kind === kind)!.records = count; }, issue, accounts, archive.completedAt, signal);
   let accountHistoryIndex: ArchivedAccountHistoryIndex | undefined;
   let accountCreationsIndex: ArchivedAccountCreations | undefined;
   const groups: GroupCatalogDocument | undefined = await read("groups", decodeGroupCatalog);

@@ -2,13 +2,14 @@ import type { BackupInspection } from "./localBackupInspectionService";
 import { capturePortalStorage, createBrowserBackupDependencies, type BackupCommand, type BackupDependencies } from "./localBackupService";
 import { canPreviewBackupDifference, readBackupRecordPreview } from "../domain/backupRecordPreview";
 import { getBackupDifferenceKey, type BackupDifference } from "../domain/backupComparison";
-import { addBackupText, BACKUP_DATABASES, checkBackupAbort, createBackupBudget, type AdministrativeBackup } from "../domain/localBackup";
+import { addBackupText, BACKUP_DATABASES, BACKUP_LIMITS, checkBackupAbort, createBackupBudget, type AdministrativeBackup } from "../domain/localBackup";
 import { validateAdministrativeBackup } from "../domain/localBackupValidation";
 import { resolveBackupAssessmentSelection, reviewBackupAssessmentSelection, type AssessmentRecordChoice, type AssessmentSelectionCollection } from "../domain/backupAssessmentSelection";
 import { ASSESSMENTS_STORAGE_KEY } from "../domain/assessmentTypes";
 import type { AssessmentReferenceTarget } from "../domain/backupAssessmentReferences";
 import { SCHEDULE_CATALOG_SECTIONS } from "../domain/backupScheduleCatalogComparison";
 import { ACADEMIC_COMPARISON_SECTIONS } from "../domain/backupAcademicComparison";
+import { REGISTRY_COMPARISON_SECTIONS } from "../domain/backupRegistryComparison";
 import { resolveBackupPeriodSelection, type PeriodRecordChoice, type PeriodSelectionCollection } from "../domain/backupPeriodSelection";
 import { resolveBackupDocumentSelection, type DocumentSelectionReview } from "../domain/backupDocumentSelection";
 import { BACKUP_SELECTION_DOCUMENTS, getBackupSelectionDocumentKind } from "../domain/backupDocumentSelectionDefinitions";
@@ -23,7 +24,7 @@ import { canPreviewBackupFileMetadata, readBackupFileMetadataPreview } from "../
 import { captureBackupDatabaseSnapshot, fingerprintBackupDatabaseSnapshot } from "./localBackupDatabaseSnapshot";
 
 export type BackupConflictVersion = "archive" | "browser";
-interface Snapshot { file: File; sha256: string; actorId: string; actorRevision: number; current: AdministrativeBackup["localStorage"]; fileSnapshots: ReadonlyMap<string, string>; allowed: Set<string>; reviewed: Set<string>; choices: Map<string, BackupConflictVersion>; choiceRevision: number }
+interface Snapshot { file: File; sha256: string; actorId: string; actorRevision: number; archiveMeta: { source: BackupInspection["source"]; completedAt: string }; current: AdministrativeBackup["localStorage"]; fileSnapshots: ReadonlyMap<string, string>; allowed: Set<string>; reviewed: Set<string>; choices: Map<string, BackupConflictVersion>; choiceRevision: number }
 const snapshots = new WeakMap<BackupInspection, Snapshot>();
 export const bindBackupInspectionPreview = (inspection: BackupInspection, file: File, current: AdministrativeBackup["localStorage"], fileSnapshots: ReadonlyMap<string, string> = new Map()) => {
   const lists: (readonly BackupDifference[] | undefined)[] = [inspection.plannerComparison?.differences, inspection.catalogComparison?.groups.differences, inspection.catalogComparison?.subjects.differences, inspection.catalogComparison?.groupHistory?.differences, inspection.catalogComparison?.subjectHistory?.differences, inspection.accountComparison?.differences, inspection.accountComparison?.history?.differences, inspection.accountComparison?.education?.differences, inspection.learningComparison?.assignments.differences, inspection.learningComparison?.submissions.differences, inspection.learningComparison?.attempts?.differences, inspection.scheduleComparison?.drafts.differences, inspection.scheduleComparison?.published.differences, inspection.scheduleComparison?.journal?.differences, inspection.journalComparison?.differences];
@@ -34,16 +35,18 @@ export const bindBackupInspectionPreview = (inspection: BackupInspection, file: 
   lists.push(inspection.assessmentComparison?.corrections?.differences, inspection.assessmentComparison?.correctionHistory?.differences);
   for (const section of SCHEDULE_CATALOG_SECTIONS) lists.push(inspection.scheduleCatalogComparison?.[section].differences);
   for (const section of ACADEMIC_COMPARISON_SECTIONS) lists.push(inspection.academicComparison?.[section].differences);
-  snapshots.set(inspection, { file, sha256: inspection.sha256, actorId: inspection.actor.id, actorRevision: inspection.actor.revision, current: current.map(entry => ({ ...entry })), fileSnapshots: new Map(fileSnapshots), allowed: new Set([...inspection.comparison.differences, ...lists.flatMap(list => list ?? [])].filter(item => canPreviewBackupDifference(item) || canPreviewBackupFileMetadata(item)).map(getBackupDifferenceKey)), reviewed: new Set(), choices: new Map(), choiceRevision: 0 });
+  for (const section of REGISTRY_COMPARISON_SECTIONS) lists.push(inspection.registryComparison?.[section].differences);
+  snapshots.set(inspection, { file, sha256: inspection.sha256, actorId: inspection.actor.id, actorRevision: inspection.actor.revision, archiveMeta: structuredClone({ source: inspection.source, completedAt: inspection.completedAt }), current: current.map(entry => ({ ...entry })), fileSnapshots: new Map(fileSnapshots), allowed: new Set([...inspection.comparison.differences, ...lists.flatMap(list => list ?? [])].filter(item => canPreviewBackupDifference(item) || canPreviewBackupFileMetadata(item)).map(getBackupDifferenceKey)), reviewed: new Set(), choices: new Map(), choiceRevision: 0 });
 };
 export const releaseBackupInspectionPreview = (inspection: BackupInspection | null) => { if (inspection) snapshots.delete(inspection); };
 export const clearBackupConflictChoices = (inspection: BackupInspection | null) => { const snapshot = inspection ? snapshots.get(inspection) : undefined; if (snapshot) { snapshot.reviewed.clear(); snapshot.choices.clear(); snapshot.choiceRevision++; } };
-export interface BackupSelectionReviewCommand extends BackupCommand { inspection: BackupInspection }
+export interface BackupSelectionReviewCommand extends BackupCommand { inspection: BackupInspection; expectedChoiceRevision?: number }
 export interface BackupConflictPreviewCommand extends BackupSelectionReviewCommand { difference: BackupDifference }
 const STALE = "Архив, учётка или текущие данные изменились. Закройте сравнение и проверьте файл заново.";
 const resolveBinding = (command: BackupSelectionReviewCommand) => {
   const snapshot = snapshots.get(command.inspection);
   if (!snapshot || snapshot.actorId !== command.actorId || snapshot.actorRevision !== command.actorRevision) throw new Error(STALE);
+  if (command.expectedChoiceRevision !== undefined && command.expectedChoiceRevision !== snapshot.choiceRevision) throw new Error(STALE);
   return snapshot;
 };
 const resolveSnapshot = (command: BackupConflictPreviewCommand) => {
@@ -263,7 +266,38 @@ export const createBackupConflictPreviewService = (dependencies: BackupDependenc
     }
   },
 });
+export async function createBackupSelectionReport(dependencies: BackupDependencies, command: BackupSelectionReviewCommand) {
+  try {
+    checkBackupAbort(command.signal); dependencies.authorize(command);
+    const snapshot = resolveBinding(command), choiceRevision = snapshot.choiceRevision;
+    captureCurrent(dependencies, snapshot);
+    if (snapshot.choices.size > BACKUP_LIMITS.records) throw new Error("Выбранных версий больше 25 000. Частичный отчёт не создан.");
+    const selections = [...snapshot.choices].sort(([left], [right]) => left < right ? -1 : left > right ? 1 : 0).map(([key, version]) => {
+      if (!snapshot.allowed.has(key) || !snapshot.reviewed.has(key)) throw new Error("В выборе есть непросмотренная или неподдерживаемая версия. Отчёт не создан.");
+      return { reference: JSON.parse(key) as unknown, version, viewed: true };
+    });
+    // Re-run the verified archive read and structural/dependency checks, not a UI-held result.
+    const review = await createBackupConflictPreviewService(dependencies).reviewDocuments({ ...command, expectedChoiceRevision: choiceRevision });
+    checkBackupAbort(command.signal); dependencies.authorize(command); captureCurrent(dependencies, snapshot);
+    if (resolveBinding(command) !== snapshot || snapshot.choiceRevision !== choiceRevision) throw new Error(STALE);
+    const generatedAt = new Date().toISOString();
+    const body = { format: "bi-university-backup-selection-review", version: 1, scope: "administrative", readOnly: true, restoreAllowed: false,
+      generatedAt, checkedAt: review.references.checkedAt, actor: { id: command.actorId, revision: command.actorRevision },
+      archive: { filename: snapshot.file.name, sha256: snapshot.sha256, source: snapshot.archiveMeta.source, completedAt: snapshot.archiveMeta.completedAt },
+      choiceRevision, selections, review,
+      limitations: ["Зафиксированы выбранные версии и выполненные проверки поддерживаемых структур и зависимостей. Неподдерживаемые области этим отчётом не подтверждены.",
+        "Согласованная структура не подтверждает подлинность, прежние полномочия или все условия восстановления. Замечания и неизвестные связи не считаются устранёнными.",
+        "Это отчёт для проверки, а не резервная копия или файл восстановления. Хранилища не изменялись."] };
+    const blob = new Blob([JSON.stringify(body, null, 2)], { type: "application/json;charset=utf-8" });
+    if (blob.size > BACKUP_LIMITS.archiveBytes) throw new Error("Отчёт выбранных версий превышает 128 МиБ. Частичный файл не создан.");
+    checkBackupAbort(command.signal); dependencies.authorize(command); captureCurrent(dependencies, snapshot);
+    if (resolveBinding(command) !== snapshot || snapshot.choiceRevision !== choiceRevision) throw new Error(STALE);
+    return { blob, filename: `bi-university-selection-review-${generatedAt.replace(/[:.]/g, "-")}.json`, review, choiceRevision };
+  } catch (error) { if (!(error instanceof DOMException && error.name === "AbortError")) console.error("Не удалось подготовить отчёт выбранных версий:", error); throw error; }
+}
+
 export const backupConflictPreviewService = {
+  selectionReport: (command: BackupSelectionReviewCommand) => createBackupSelectionReport(createBrowserBackupDependencies(), command),
   reviewDocuments: (command: BackupSelectionReviewCommand) => createBackupConflictPreviewService(createBrowserBackupDependencies()).reviewDocuments(command),
   reviewPeriods: (command: BackupSelectionReviewCommand) => createBackupConflictPreviewService(createBrowserBackupDependencies()).reviewPeriods(command),
   reviewAssessments: (command: BackupSelectionReviewCommand) => createBackupConflictPreviewService(createBrowserBackupDependencies()).reviewAssessments(command),

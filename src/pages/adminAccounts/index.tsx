@@ -36,6 +36,7 @@ import AccountDetailsRefreshPanel from "./AccountDetailsRefreshPanel";
 import { accountDetailsDraftFrom, applyAccountDetailsRefresh, isAccountDetailsReviewStale, prepareAccountDetailsRefresh, type AccountDetailsReview } from "./accountDetailsRefresh";
 import { isGroupActive } from "../../domain/groupCatalog";
 import AccountHistory from "./AccountHistory";
+import IdentityEvidence from "../../components/IdentityEvidence";
 import AccountAccess from "./AccountAccess";
 import AccountActionSummary from "./AccountActionSummary";
 import { getAccountActionReview } from "./actionReview";
@@ -286,7 +287,7 @@ const AdminAccountsPage = () => {
       {account && editor.mode === "assignments" && <article className={styles.accessCard}><h3>Дисциплины и группы</h3><p>Дисциплин: {account.memberships.length} · Групп: {new Set(account.memberships.flatMap((entry) => entry.groupIds)).size}</p><p>Назначения редактируются в карточке дисциплины.</p><Link className={styles.importLink} to={`/admin/subjects?teacher=${encodeURIComponent(account.id)}`}>Открыть назначения преподавателя</Link></article>}
       {account && editor.mode === "access" && <AccountAccess account={account} blockRestriction={blockRestriction} busy={busy} unavailable={Boolean(accountError || catalogError || historyState.error)} stale={stale} onStatus={() => setConfirmation(isAccountActive(account) ? "block" : "activate")} onRole={() => changeMode("role")} onReset={() => setResetOpen(true)} />}
       {account?.role === "student" && editor.mode === "education" && !editor.educationOperation && <Link className={styles.importLink} to={`/admin/students/${encodeURIComponent(account.id)}/education`}>История обучения · даты и основания</Link>}
-      {account && editor.mode === "history" && <AccountHistory accountId={account.id} entries={history} accounts={accounts} createdAt={account.createdAt} requestedPage={params.get("auditPage")} unavailable={Boolean(accountError || historyState.error)} onPage={(value) => setParams((previous) => { const next = new URLSearchParams(previous); if (value > 1) next.set("auditPage", String(value)); else next.delete("auditPage"); return next; })} />}
+      {account && editor.mode === "history" && <><IdentityEvidence actorId={currentUser.id} kind="account-email" targetId={account.id} /><AccountHistory accountId={account.id} entries={history} accounts={accounts} createdAt={account.createdAt} requestedPage={params.get("auditPage")} unavailable={Boolean(accountError || historyState.error)} onPage={(value) => setParams((previous) => { const next = new URLSearchParams(previous); if (value > 1) next.set("auditPage", String(value)); else next.delete("auditPage"); return next; })} /></>}
     </RecordEditor>}
     <div className={styles.registry} hidden={editorOpen}>
     <div ref={listHeadingRef} tabIndex={-1} className={styles.listHeading}><span>Учётные записи · {visible.length} из {accounts.length}</span><span>{visible.length ? `${(currentPage - 1) * 20 + 1}–${Math.min(currentPage * 20, visible.length)}` : "0"}</span></div>

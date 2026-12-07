@@ -47,7 +47,7 @@ function EducationHistory({ accountId }: { accountId: string }) {
   const [message, setMessage] = useState("");
   const [limit, setLimit] = useState(20);
   const [periodLimit, setPeriodLimit] = useState(20);
-  const timeline = getEducationTimeline(events, limit, hash);
+  const timeline = getEducationTimeline(events, limit, hash, params.get("event") ?? undefined);
   const linkedId = timeline.linkedId;
   const admissionTrigger = useRef<HTMLButtonElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -109,7 +109,7 @@ function EducationHistory({ accountId }: { accountId: string }) {
       <Tabs className={styles.sectionTabs} variant="filter" ariaLabel="История обучения" value={section} items={[{ value: "events", label: "События", count: events.length }, { value: "periods", label: "Периоды" }, { value: "dated", label: "На дату" }]} onChange={(value) => setParams(educationSectionSearch(params, value as EducationSection))} />
       {section === "events" && <>
         {timeline.missingLinkedEvent && <p className={styles.error} role="status">Событие из ссылки недоступно. Ниже показана доступная история этого студента.</p>}
-        <EducationTimeline events={timeline.shown} accounts={accounts} linkedId={linkedId} remaining={timeline.remaining} total={events.length} onMore={() => setLimit((value) => value + 20)} />
+        <EducationTimeline events={timeline.shown} accounts={accounts} linkedId={linkedId} remaining={timeline.remaining} total={events.length} onMore={() => setLimit((value) => value + 20)} actorId={currentUser.id} accountId={accountId} />
       </>}
       {section === "dated" && <section className={styles.card} aria-label="Состояние обучения на дату"><h3>Состояние на дату</h3><div className={styles.date}><DateTimePicker showTime={false} allowClear={false} ariaLabel="Дата проверки обучения" value={parseCalendarDate(date)} onChange={(value) => { if (value) setDate(toLocalDateKey(value)); }} /></div><p aria-live="polite">{date > getMoscowDateKey() ? "Для проверки выберите сегодня или прошедшую дату." : atDate ? stateLabel(atDate) : "За выбранный день нет подтверждённых сведений об обучении."}</p>{atDate && date <= getMoscowDateKey() && <Link to={`/admin/groups?group=${encodeURIComponent(atDate.groupId)}&asOf=${date}${atDate.enrollment === "studying" ? "" : atDate.enrollment === "academicLeave" ? "&roster=academicLeave" : "&roster=completed"}`}>Состав группы на выбранную дату</Link>}</section>}
       {section === "periods" && <section className={styles.card} aria-label="Периоды обучения"><h3>Подтверждённые периоды</h3><p className={styles.note}>Дата окончания не входит в период. Если событий за день несколько, действует последнее.</p><ol className={styles.periods}>{periods.slice(-periodLimit).reverse().map((period) => <li key={period.eventId}><span>{educationDateLabel(period.from)} — {period.until ? `до ${educationDateLabel(period.until)}` : "по настоящее время"}</span><strong>{stateLabel(period.state)}</strong></li>)}</ol>{!periods.length && <p className={styles.note}>Подтверждённых периодов пока нет.</p>}{periods.length > periodLimit && <button type="button" onClick={() => setPeriodLimit((value) => value + 20)}>Показать ещё периоды</button>}</section>}
