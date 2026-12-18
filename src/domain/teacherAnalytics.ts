@@ -6,6 +6,7 @@ import { getJournalMetrics } from "./journal";
 import { isPerformanceGrade, normalizeGradeShares, PERFORMANCE_GRADES } from "./gradeDistribution";
 import { createCsv } from "./csv";
 import { getWeekStart } from "./schedule";
+import { assertCompatibleSharedJournalViews, createJournalParticipationIndex, createSharedJournalCellLedger } from "./journalParticipation";
 
 export type AnalyticsPeriod = "semester" | "month" | "four-weeks" | "week";
 export type AnalyticsJournal = { subjectId: string; subjectName: string; subjectShortName: string; groupId: string; groupName: string; students: Student[]; lessons: AcademicLesson[] };
@@ -66,15 +67,28 @@ const weekKey = (date: string) => {
 };
 
 export const calculateTeacherAnalytics = (journals: AnalyticsJournal[], assignments: Assignment[], submissions: Submission[], range: AnalyticsRange, gradeFilter?: number, trendInterval: "day" | "week" = "week") => {
+ try {
+  assertCompatibleSharedJournalViews(journals.flatMap(journal => journal.lessons));
+  const verifyCell = createSharedJournalCellLedger(); let sharedWork = 0;
+  for (const journal of journals) {
+    const shared = journal.lessons.filter(lesson => lesson.participation !== undefined && lesson.state === "completed" && inRange(`${lesson.date}T${lesson.startsAt}`, range));
+    if (!shared.length) continue;
+    sharedWork += shared.length * journal.students.length;
+    if (sharedWork > 500000) throw new Error("Проверка общей статистики превышает 500 000 ячеек.");
+    const index = createJournalParticipationIndex(shared);
+    for (const student of journal.students) for (const lesson of shared) if (index.allows(student.id, lesson.id)) verifyCell(student, lesson);
+  }
   const scoped = journals.map((journal) => {
     const lessons = journal.lessons.filter((lesson) => lesson.state === "completed" && inRange(`${lesson.date}T${lesson.startsAt}`, range));
+    const participation = createJournalParticipationIndex(lessons);
     const students = gradeFilter === undefined ? journal.students : journal.students
-      .filter((student) => lessons.some((lesson) => isPerformanceLesson(lesson) && student.grades[lesson.id] === gradeFilter))
+      .filter((student) => lessons.some((lesson) => participation.allows(student.id, lesson.id) && isPerformanceLesson(lesson) && student.grades[lesson.id] === gradeFilter))
       .map((student) => ({ ...student, grades: Object.fromEntries(Object.entries(student.grades).filter(([, grade]) => grade === gradeFilter)) }));
-    return { ...journal, lessons, students };
+    return { ...journal, lessons, students, participation, restrictRoster: journal.lessons.some(lesson => lesson.participation !== undefined) };
   }).filter((journal) => gradeFilter === undefined || journal.students.length > 0);
+  const acceptCell = createSharedJournalCellLedger();
   const journalById = new Map(scoped.map((journal) => [journalId(journal.subjectId, journal.groupId), journal]));
-  const uniqueStudents = new Set(scoped.flatMap((journal) => journal.students.map((student) => `${journal.groupId}:${student.id}`)));
+  const uniqueStudents = new Set(scoped.flatMap((journal) => journal.students.filter(student => !journal.restrictRoster || journal.lessons.some(lesson => journal.participation.allows(student.id, lesson.id))).map((student) => `${journal.groupId}:${student.id}`)));
   const totals = { marked: 0, present: 0, unmarked: 0, cells: 0, grades: [] as number[] };
   const trendBuckets = new Map<string, { present: number; marked: number }>();
   if (trendInterval === "day") {
@@ -89,26 +103,29 @@ export const calculateTeacherAnalytics = (journals: AnalyticsJournal[], assignme
   const students = new Map<string, StudentSignal>();
   const groupMetrics = scoped.map((journal) => {
     const ids = journal.lessons.map((lesson) => lesson.id);
-    const metrics = getJournalMetrics(journal.students, ids, journal.lessons.filter(isPerformanceLesson).map((lesson) => lesson.id));
-    totals.marked += metrics.marked; totals.unmarked += metrics.unmarked; totals.cells += metrics.total;
+    const metrics = getJournalMetrics(journal.students, ids, journal.lessons.filter(isPerformanceLesson).map((lesson) => lesson.id), journal.lessons);
     journal.students.forEach((student) => {
+      if (journal.restrictRoster && !journal.lessons.some(lesson => journal.participation.allows(student.id, lesson.id))) return;
       const key = `${journal.groupId}:${student.id}`;
       const item: StudentSignal = students.get(key) ?? { id: student.id, name: student.name, groupId: journal.groupId, groupName: journal.groupName, subjectId: journal.subjectId, marked: 0, present: 0, grades: [], overdue: 0 };
       journal.lessons.forEach((lesson) => {
+        if (!journal.participation.allows(student.id, lesson.id) || !acceptCell(student, lesson)) return;
         const status = student.attendance[lesson.id] ?? "unmarked";
         const grade = student.grades[lesson.id];
+        totals.cells++;
         if (isPerformanceLesson(lesson) && isPerformanceGrade(grade)) { totals.grades.push(grade); item.grades.push(grade); }
         if (status !== "unmarked") {
+          totals.marked++;
           const present = Number(status === "present");
           item.marked += 1; item.present += present; totals.present += present;
           const key = trendInterval === "day" ? lesson.date : weekKey(lesson.date);
           const point = trendBuckets.get(key) ?? { present: 0, marked: 0 };
           point.marked += 1; point.present += present; trendBuckets.set(key, point);
-        }
+        } else totals.unmarked++;
       });
       students.set(key, item);
     });
-    return { ...metrics, id: journalId(journal.subjectId, journal.groupId), subjectId: journal.subjectId, subjectName: journal.subjectName, subjectShortName: journal.subjectShortName, groupId: journal.groupId, groupName: journal.groupName, students: journal.students.length };
+    return { ...metrics, id: journalId(journal.subjectId, journal.groupId), subjectId: journal.subjectId, subjectName: journal.subjectName, subjectShortName: journal.subjectShortName, groupId: journal.groupId, groupName: journal.groupName, students: journal.students.filter(student => !journal.restrictRoster || journal.lessons.some(lesson => journal.participation.allows(student.id, lesson.id))).length };
   });
   const visibleAssignments = assignments.filter((assignment) => (assignment.status === "published" || assignment.status === "closed") && journalById.has(journalId(assignment.subjectId, assignment.groupId)) && inRange(assignment.lessonDate, range));
   const answers = new Map<string, Submission>();
@@ -158,6 +175,7 @@ export const calculateTeacherAnalytics = (journals: AnalyticsJournal[], assignme
     distribution, shares: normalizeGradeShares(distribution), groupMetrics, risks, work,
     trend: Array.from(trendBuckets, ([date, point]) => ({ date, value: point.marked ? point.present / point.marked * 100 : null, marked: point.marked })).sort((a, b) => a.date.localeCompare(b.date)),
   };
+ } catch (error) { console.error("Не удалось рассчитать статистику преподавателя:", error); throw error; }
 };
 
 export type TeacherAnalytics = ReturnType<typeof calculateTeacherAnalytics>;

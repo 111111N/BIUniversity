@@ -85,6 +85,7 @@ export default function Nav() {
   const configuratorItems = [
     { to: "/admin/schedule", label: "Расписание", Icon: ScheduleIcon },
     { to: "/admin/groups", label: "Группы", Icon: GroupsIcon },
+    { to: "/admin/audiences", label: "Подгруппы и потоки", Icon: GroupsIcon },
     { to: "/admin/students", activePath: "/admin/students", label: "Студенты", Icon: CabinetIcon },
     { to: "/admin/teachers", label: "Преподаватели", Icon: CabinetIcon },
     { to: "/admin/subjects", label: "Дисциплины", Icon: JournalIcon },
@@ -97,7 +98,7 @@ export default function Nav() {
     { to: "/admin/checks", label: "Проверка данных", Icon: StatsIcon },
   ];
   const navItems = isConfigurator ? configuratorItems : role === "student" ? studentItems : teacherItems;
-  const mobileItems = isConfigurator ? configuratorItems.filter((item) => !["/admin/accounts", "/admin/teachers", "/admin/checks", "/admin/periods", "/admin/rooms", "/admin/programs", "/admin/documents", "/assessments"].includes(item.to)) : studentItems.filter((item) => item.to !== "/assessments");
+  const mobileItems = isConfigurator ? configuratorItems.filter((item) => !["/admin/audiences", "/admin/accounts", "/admin/teachers", "/admin/checks", "/admin/periods", "/admin/rooms", "/admin/programs", "/admin/documents", "/assessments"].includes(item.to)) : studentItems.filter((item) => item.to !== "/assessments");
   const extraItems = navItems.filter((item) => !mobileItems.some((mobile) => mobile.to === item.to));
   const cabinetItem = { to: "/cabinet", label: role === "student" ? "Профиль" : "Кабинет", Icon: CabinetIcon };
   const moreActive = location.pathname === "/cabinet" || location.pathname === "/notifications" || (isConfigurator && location.pathname === "/admin/data") || extraItems.some((item) => location.pathname === item.to || ("activePath" in item && typeof item.activePath === "string" && location.pathname.startsWith(item.activePath)));

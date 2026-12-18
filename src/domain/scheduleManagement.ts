@@ -3,6 +3,7 @@ import { academicLessonInstant } from "./academicTime";
 import { getWeekStart, toLocalDateKey } from "./schedule";
 import type { LessonType } from "./academic";
 import { compareLessonRooms, indexRooms, type RoomIndex } from "./rooms";
+import { validSharedLessonBinding, getManagedLessonGroupIds, type SharedLessonBinding } from "./sharedLessonBinding";
 export { getScheduleRoomKey } from "./roomKeys";
 
 export interface ManagedLesson {
@@ -22,6 +23,7 @@ export interface ManagedLesson {
   roomId?: string;
   roomRevision?: number;
   roomBuilding?: string;
+  shared?: SharedLessonBinding;
 }
 export interface ManagedScheduleWeek {
   weekStart: string;
@@ -31,6 +33,7 @@ export interface ManagedScheduleWeek {
   updatedAt?: string;
   publishedBy?: string;
   publishedAt?: string;
+  changeReason?: string;
 }
 export interface ManagedJournalEntry extends ManagedLesson { journalState: "active" | "cancelled" | "rescheduled" }
 export interface SchedulePublicationVersion {
@@ -38,7 +41,7 @@ export interface SchedulePublicationVersion {
   actorId: string; occurredAt: string; week: ManagedScheduleWeek;
 }
 export interface ManagedScheduleSnapshot {
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   revision: number;
   drafts: ManagedScheduleWeek[];
   published: ManagedScheduleWeek[];
@@ -76,7 +79,7 @@ export const findScheduleConflicts = (lessons: ManagedLesson[], others: ManagedL
       if (lesson.id === other.id || lesson.date !== other.date || lesson.startsAt >= other.endsAt || other.startsAt >= lesson.endsAt) return;
       const add = (kind: ScheduleConflict["kind"], message: string) => result.push({ lessonId: lesson.id, otherId: other.id, kind, message: `${lesson.date}, ${lesson.startsAt}: ${message}` });
       if (lesson.teacherId === other.teacherId) add("teacher", "преподаватель занят на другой паре.");
-      if (lesson.groupId === other.groupId) add("group", "у группы уже есть занятие в это время.");
+      if (getManagedLessonGroupIds(lesson).some(groupId => getManagedLessonGroupIds(other).includes(groupId))) add("group", "у группы уже есть занятие в это время.");
       const roomConflict = compareLessonRooms(lesson, other, rooms);
       if (roomConflict) add("room", roomConflict === "confirmed" ? "аудитория занята другой парой." : "возможно пересечение аудитории со старым названием. Уточните аудиторию и корпус обеих пар.");
     });
@@ -87,6 +90,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 const isLesson = (value: unknown): value is ManagedLesson => isRecord(value)
   && ["id", "subjectId", "groupId", "teacherId", "teacherName", "date", "startsAt", "endsAt", "type", "room"].every((key) => typeof value[key] === "string")
   && typeof value.scheduleId === "number" && validateManagedLesson(value as unknown as ManagedLesson).length === 0
+  && (value.shared === undefined || validSharedLessonBinding(value.shared, value as unknown as ManagedLesson))
   && (value.teachingAssignmentId === undefined && value.teachingAssignmentRevision === undefined || typeof value.teachingAssignmentId === "string" && value.teachingAssignmentId.trim().length > 0 && value.teachingAssignmentId.length <= 160 && Number.isSafeInteger(value.teachingAssignmentRevision) && Number(value.teachingAssignmentRevision) > 0);
 const isWeek = (value: unknown): value is ManagedScheduleWeek => isRecord(value) && typeof value.weekStart === "string" && getManagedWeekKey(value.weekStart) === value.weekStart
   && typeof value.groupId === "string" && Boolean(value.groupId.trim())
@@ -97,11 +101,11 @@ export const decodeManagedSchedule = (raw: string): ManagedScheduleSnapshot | nu
   try {
     if (raw.length > 32 * 1024 * 1024) return null;
     const parsed: unknown = JSON.parse(raw);
-    if (!isRecord(parsed) || (parsed.version !== 1 && parsed.version !== 2) || !Number.isSafeInteger(parsed.revision) || Number(parsed.revision) < 0
+    if (!isRecord(parsed) || (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) || !Number.isSafeInteger(parsed.revision) || Number(parsed.revision) < 0
       || !Array.isArray(parsed.drafts) || !parsed.drafts.every(isWeek)
       || !Array.isArray(parsed.published) || !parsed.published.every(isWeek)
       || !Array.isArray(parsed.journal) || !parsed.journal.every((entry) => isLesson(entry) && isRecord(entry) && ["active", "cancelled", "rescheduled"].includes(String(entry.journalState)))) return null;
-    if (parsed.version === 1 && parsed.publications !== undefined || parsed.version === 2 && !validPublicationArchive(parsed.publications, parsed.published as ManagedScheduleWeek[])) return null;
+    if (parsed.version === 1 && parsed.publications !== undefined || parsed.version !== 1 && !validPublicationArchive(parsed.publications, parsed.published as ManagedScheduleWeek[])) return null;
     for (const weeks of [parsed.drafts, parsed.published]) {
       if (new Set(weeks.map((week) => `${week.weekStart}:${week.groupId}`)).size !== weeks.length) return null;
       const lessons = weeks.flatMap((week) => week.lessons);
@@ -111,14 +115,20 @@ export const decodeManagedSchedule = (raw: string): ManagedScheduleSnapshot | nu
     if (new Set(journal.map((lesson) => `${lesson.id}:${lesson.subjectId}:${lesson.groupId}`)).size !== journal.length) return null;
     const published = (parsed.published as ManagedScheduleWeek[]).flatMap((week) => week.lessons);
     const all = [...(parsed.drafts as ManagedScheduleWeek[]).flatMap((week) => week.lessons), ...published, ...journal, ...((parsed.publications ?? []) as SchedulePublicationVersion[]).flatMap(version => version.week.lessons)];
+    if (parsed.version !== 3 && all.some(lesson => lesson.shared !== undefined)) return null;
+    const sharedOwners = new Map<string, string>();
     const ids = new Map<string, number>();
     const scheduleIds = new Map<number, string>();
     for (const lesson of all) {
       if ((ids.has(lesson.id) && ids.get(lesson.id) !== lesson.scheduleId) || (scheduleIds.has(lesson.scheduleId) && scheduleIds.get(lesson.scheduleId) !== lesson.id)) return null;
       ids.set(lesson.id, lesson.scheduleId); scheduleIds.set(lesson.scheduleId, lesson.id);
+      if (lesson.shared) {
+        if (sharedOwners.has(lesson.shared.sharedId) && sharedOwners.get(lesson.shared.sharedId) !== lesson.id) return null;
+        sharedOwners.set(lesson.shared.sharedId, lesson.id);
+      }
     }
     const sameIdentity = (a: ManagedLesson, b: ManagedLesson) => a.id === b.id && a.subjectId === b.subjectId && a.groupId === b.groupId;
-    if (published.some((lesson) => !journal.some((entry) => sameIdentity(lesson, entry) && entry.journalState === "active" && Object.keys(lesson).every((key) => lesson[key as keyof ManagedLesson] === entry[key as keyof ManagedLesson])))
+    if (published.some((lesson) => !journal.some((entry) => sameIdentity(lesson, entry) && entry.journalState === "active" && Object.keys(lesson).every((key) => sameSnapshot(lesson[key as keyof ManagedLesson], entry[key as keyof ManagedLesson]))))
       || journal.some((entry) => entry.journalState === "active" && !published.some((lesson) => sameIdentity(lesson, entry)))) return null;
     return parsed as unknown as ManagedScheduleSnapshot;
   } catch { return null; }
@@ -158,7 +168,7 @@ export const archiveSchedulePublication = (snapshot: ManagedScheduleSnapshot, we
   if (snapshot.version === 1) for (const previous of snapshot.published) publications.push({ id: createId(), number: 1, origin: "saved-snapshot", actorId, occurredAt, week: structuredClone(previous) });
   const previous = [...publications].reverse().find(row => row.week.groupId === week.groupId && row.week.weekStart === week.weekStart);
   publications.push({ id: createId(), number: (previous?.number ?? 0) + 1, origin: "published", actorId, occurredAt, week: structuredClone(week) });
-  return { version: 2, publications };
+  return { version: snapshot.version === 3 || week.lessons.some(lesson => lesson.shared) ? 3 : 2, publications };
 };
 export const snapshotHasFutureTeaching = (snapshot: ManagedScheduleSnapshot, teacherId: string, now = new Date()) => snapshot.published.some((week) => week.lessons.some((lesson) => lesson.teacherId === teacherId && academicLessonInstant(lesson.date, lesson.endsAt) > now.getTime()));
 

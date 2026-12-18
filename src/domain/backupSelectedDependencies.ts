@@ -33,6 +33,8 @@ import { decodeBackupAssignments, decodeBackupSubmissions } from "./assignmentSt
 import { inspectLearningDependencies } from "./backupLearningDependencies";
 import { inspectBackupSettings } from "./backupSettingsDocuments";
 import { inspectArchivedScheduleCalendars } from "./backupScheduleCalendars";
+import { TEACHING_AUDIENCES_KEY, type TeachingAudiencesDocument } from "./teachingAudienceTypes";
+import { SHARED_LESSON_DRAFTS_KEY, type SharedLessonDraftsDocument } from "./sharedLessonDraftTypes";
 
 export interface SelectedDependenciesReview { scope: "selected-document-dependencies"; status: "blocked" | "checks-complete"; checkedAt: string; issues: BackupDocumentIssue[]; counts: { errors: number; unconfirmed: number } }
 
@@ -80,6 +82,16 @@ export async function inspectSelectedBackupDependencies(archive: BackupRecordEnt
     if (needed && state !== "compatible") issue({ kind, level: "review", code: `unresolved-selected-base-${kind}`, message: state === "invalid" ? "Базовый документ повреждён, неоднозначен или превышает предел проверки. Поддерживаемая версия не подставлялась из другого источника." : "Базовые документы источников различаются. Выбор отдельных карточек не подтверждает их полную историю, метаданные и связанные записи; требуется итоговое согласование." });
   }
   const accountIds = accounts.document && new Set(accounts.document.accounts.map(row => row.id)), groupIds = groups.document && new Set(groups.document.groups.map(row => row.id)), subjectIds = subjects.document && new Set(subjects.document.subjects.map(row => row.id));
+  const audiences = selected.get(TEACHING_AUDIENCES_KEY) as TeachingAudiencesDocument | undefined;
+  const sharedDrafts = selected.get(SHARED_LESSON_DRAFTS_KEY) as SharedLessonDraftsDocument | undefined;
+  if (sharedDrafts) {
+    const { inspectArchivedSharedLessonDrafts } = await import("./backupSharedLessonDrafts");
+    for (const finding of await inspectArchivedSharedLessonDrafts(sharedDrafts, { accounts: accounts.document, audiences, schedule: schedule.document }, checkedAt, signal)) issue(finding);
+  }
+  if (audiences) {
+    const { inspectArchivedTeachingAudiences } = await import("./backupTeachingAudiences");
+    for (const finding of await inspectArchivedTeachingAudiences(audiences, accounts.document, groups.document, undefined, checkedAt, signal)) issue(finding);
+  }
   const registry = selected.get(ADMINISTRATIVE_DOCUMENTS_KEY) as AdministrativeDocumentsDocument | undefined;
   const attestations = selected.get(IDENTITY_ATTESTATIONS_KEY) as IdentityAttestationsDocument | undefined;
   if (registry) {

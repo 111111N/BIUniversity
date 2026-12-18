@@ -24,6 +24,7 @@ import useBodyScrollLock from '../../hooks/useBodyScrollLock';
 import ConfirmDialog from '../ConfirmDialog';
 import SearchField from '../SearchField';
 import { matchesSearchText } from '../../domain/search';
+import { createJournalParticipationIndex } from '../../domain/journalParticipation';
 
 // Константы
 const START_DATE = new Date(2025, 9, 1);
@@ -91,6 +92,7 @@ interface TableCellProps {
   date: Date;
   recordKey: string;
   gradeAllowed: boolean;
+  participant: boolean;
   rowIndex: number;
   colIndex: number;
   mode: 'attendance' | 'grades';
@@ -110,6 +112,7 @@ const TableCellComponent: React.FC<TableCellProps> = React.memo(({
   date,
   recordKey,
   gradeAllowed,
+  participant,
   rowIndex,
   colIndex,
   mode,
@@ -185,6 +188,8 @@ const TableCellComponent: React.FC<TableCellProps> = React.memo(({
     [setActiveCell]
   );
 
+  if (!participant) return <td className={`${styles.gradeCell} ${styles.ungradedCell}`} aria-label={`${student.name}, ${format(date, 'd MMMM', { locale: ru })}: не входит в состав занятия`} title="Не входит в состав занятия">—</td>;
+
   const baseClass = mode === 'grades' ? styles.gradeCell : '';
   const highlightClass = (isHovered || isActive) ? styles.highlightCurrentCell : '';
 
@@ -248,7 +253,7 @@ const TableCellComponent: React.FC<TableCellProps> = React.memo(({
   const tabStopChanged = prev.isTabStop !== next.isTabStop;
   const coordsChanged = prev.rowIndex !== next.rowIndex || prev.colIndex !== next.colIndex;
   const recordChanged = prev.recordKey !== next.recordKey;
-  const gradeRuleChanged = prev.gradeAllowed !== next.gradeAllowed;
+  const gradeRuleChanged = prev.gradeAllowed !== next.gradeAllowed || prev.participant !== next.participant;
 
   // Проверяем изменения hover/active только для этой ячейки
   const wasHovered = prev.hoveredCell.row === prev.rowIndex && prev.hoveredCell.col === prev.colIndex;
@@ -284,6 +289,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
   const { groupId } = useParams<{ groupId: string }>();
   // Мемоизированные значения
   const columns = useMemo(() => lessons ?? (dates ?? generateDates(START_DATE, END_DATE)).map((date) => ({ id: getDateKey(date), date: getDateKey(date) })), [dates, lessons]);
+  const participation = useMemo(() => createJournalParticipationIndex(columns), [columns]);
   const dateKeys = useMemo(() => columns.map((column) => column.id), [columns]);
 
   // Состояния
@@ -308,6 +314,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
   const headingId = useId();
   const keyboardHintId = useId();
   const displayedStudents = isEditing ? draftStudents : students;
+  participation.assertMatrix(displayedStudents.length);
   const searching = Boolean(studentQuery.trim());
   const visibleRows = useMemo(() => displayedStudents
     .map((student, rowIndex) => ({ student, rowIndex }))
@@ -315,8 +322,16 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
   [displayedStudents, studentQuery, isRosterEditing, editingNameId]);
   const canReorder = isEditing && isRosterEditing && !searching;
   const editableColumns = useMemo(() => columns.filter((column) => mode === 'attendance' || !('type' in column) || (column as AcademicLesson).type !== 'lecture'), [columns, mode]);
-  const keyboardStudentId = visibleRows.some(({ student }) => student.id === keyboardCell?.studentId) ? keyboardCell?.studentId : visibleRows[0]?.student.id;
-  const keyboardLessonId = editableColumns.some((column) => column.id === keyboardCell?.lessonId) ? keyboardCell?.lessonId : editableColumns[0]?.id;
+  const keyboardTarget = useMemo(() => {
+    let first: { studentId: string; lessonId: string } | undefined;
+    for (const { student } of visibleRows) for (const column of editableColumns) {
+      if (lockedLessonIds?.has(column.id) || !participation.allows(student.id, column.id)) continue;
+      const target = { studentId: student.id, lessonId: column.id }; first ??= target;
+      if (keyboardCell?.studentId === student.id && keyboardCell.lessonId === column.id) return target;
+    }
+    return first;
+  }, [visibleRows, editableColumns, lockedLessonIds, participation, keyboardCell]);
+  const keyboardStudentId = keyboardTarget?.studentId, keyboardLessonId = keyboardTarget?.lessonId;
   const onCellFocus = useCallback((studentId: string, lessonId: string) => setKeyboardCell({ studentId, lessonId }), []);
   const changeCount = isEditing ? countJournalDraftChanges(originalStudents, draftStudents) : 0;
   const externalChanges = isEditing && countJournalDraftChanges(originalStudents, students) > 0;
@@ -367,6 +382,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
 
       columns.forEach(column => {
         const key = column.id;
+        if (!participation.allows(student.id, key)) return;
         if (!attendance[key]) attendance[key] = 'unmarked';
         if (grades[key] === undefined) grades[key] = null;
       });
@@ -393,7 +409,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
     setEditingNameId(null);
     setHoveredCell({ row: null, col: null });
     setActiveCell({ row: null, col: null });
-  }, [students, setStudents, columns, readOnly]);
+  }, [students, setStudents, columns, readOnly, participation]);
 
   const acceptChanges = useCallback(() => {
     setEditError('');
@@ -440,19 +456,23 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
     if (!isEditing || event.defaultPrevented || event.altKey || event.shiftKey || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     const button = event.target instanceof HTMLElement ? event.target.closest<HTMLButtonElement>('button[data-journal-cell]') : null;
     if (!button) return;
-    let row = visibleRows.findIndex(({ student }) => student.id === button.dataset.student);
-    let col = editableColumns.findIndex((column) => column.id === button.dataset.lesson);
-    if (row < 0 || col < 0) return;
+    const buttons = Array.from(tableWrapperRef.current?.querySelectorAll<HTMLButtonElement>('button[data-journal-cell]') ?? []);
+    const row = visibleRows.findIndex(({ student }) => student.id === button.dataset.student);
+    if (row < 0) return;
     event.preventDefault();
+    let target: HTMLButtonElement | undefined;
+    const rowButtons = buttons.filter(cell => cell.dataset.student === button.dataset.student), cellIndex = rowButtons.indexOf(button);
     if (event.key === 'Home' || event.key === 'End') {
-      col = event.key === 'Home' ? 0 : editableColumns.length - 1;
-      if (event.ctrlKey || event.metaKey) row = event.key === 'Home' ? 0 : visibleRows.length - 1;
-    } else if (event.key === 'ArrowLeft') col = Math.max(0, col - 1);
-    else if (event.key === 'ArrowRight') col = Math.min(editableColumns.length - 1, col + 1);
-    else if (event.key === 'ArrowUp') row = Math.max(0, row - 1);
-    else row = Math.min(visibleRows.length - 1, row + 1);
-    const target = Array.from(tableWrapperRef.current?.querySelectorAll<HTMLButtonElement>('button[data-journal-cell]') ?? [])
-      .find((element) => element.dataset.student === visibleRows[row].student.id && element.dataset.lesson === editableColumns[col].id);
+      const choices = event.ctrlKey || event.metaKey ? buttons : rowButtons;
+      target = event.key === 'Home' ? choices[0] : choices.at(-1);
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') target = rowButtons[cellIndex + (event.key === 'ArrowLeft' ? -1 : 1)];
+    else {
+      const step = event.key === 'ArrowUp' ? -1 : 1;
+      for (let nextRow = row + step; nextRow >= 0 && nextRow < visibleRows.length; nextRow += step) {
+        target = buttons.find(cell => cell.dataset.student === visibleRows[nextRow].student.id && cell.dataset.lesson === button.dataset.lesson);
+        if (target) break;
+      }
+    }
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' });
   };
@@ -476,6 +496,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
 
     columns.forEach(column => {
       const key = column.id;
+      if (!participation.allows(newStudent.id, key)) return;
       newStudent.attendance[key] = 'unmarked';
       newStudent.grades[key] = null;
     });
@@ -483,13 +504,14 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
     setDraftStudents(prev => [...prev, newStudent]);
     setStudentQuery('');
     addedStudentRef.current = newStudent.id;
-  }, [columns, setStudentQuery]);
+  }, [columns, setStudentQuery, participation]);
 
   const deleteStudent = useCallback((id: string) => {
     setDraftStudents(prev => prev.filter(student => student.id !== id));
   }, []);
 
   const toggleAttendance = useCallback((studentId: string, dateKey: string, direction: 'next' | 'prev') => {
+    if (lockedLessonIds?.has(dateKey) || !participation.allows(studentId, dateKey)) return;
     setDraftStudents(prev =>
       prev.map(student =>
         student.id !== studentId
@@ -505,9 +527,10 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
             }
       )
     );
-  }, []);
+  }, [participation, lockedLessonIds]);
 
   const toggleGrade = useCallback((studentId: string, dateKey: string, direction: 'next' | 'prev') => {
+    if (lockedLessonIds?.has(dateKey) || !participation.allows(studentId, dateKey)) return;
     setDraftStudents(prev =>
       prev.map(student =>
         student.id !== studentId
@@ -523,7 +546,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
             }
       )
     );
-  }, []);
+  }, [participation, lockedLessonIds]);
 
   const updateStudentName = useCallback((studentId: string, name: string) => {
     setDraftStudents(prev =>
@@ -536,6 +559,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
   // Мемоизированные вычисления
   const calcAverage = useCallback((student: Student) => {
     const grades = dateKeys
+      .filter(key => participation.allows(student.id, key))
       .map(key => student.grades?.[key])
       .filter((grade): grade is Exclude<Grade, null> => grade != null);
 
@@ -543,16 +567,16 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
 
     const sum = grades.reduce((total, grade) => total + grade, 0);
     return (sum / grades.length).toFixed(2);
-  }, [dateKeys]);
+  }, [dateKeys, participation]);
 
   const calcPresence = useCallback((student: Student) => {
-    const markedKeys = dateKeys.filter(key => (student.attendance?.[key] ?? 'unmarked') !== 'unmarked');
+    const markedKeys = dateKeys.filter(key => participation.allows(student.id, key) && (student.attendance?.[key] ?? 'unmarked') !== 'unmarked');
     const total = markedKeys.length;
     const present = markedKeys.filter(key => student.attendance?.[key] === 'present').length;
 
     if (total === 0) return '—';
     return `${((present / total) * 100).toFixed(1)}%`;
-  }, [dateKeys]);
+  }, [dateKeys, participation]);
 
   // Обработчики drag & drop
   const handleDragStart = useCallback((index: number) => {
@@ -582,6 +606,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
         date={date}
         recordKey={column.id}
         gradeAllowed={!('type' in column) || (column as AcademicLesson).type !== 'lecture'}
+        participant={participation.allows(student.id, column.id)}
         rowIndex={rowIndex}
         colIndex={colIndex}
         mode={mode}
@@ -597,7 +622,7 @@ export const AttendanceTable: React.FC<AttendanceTableProps> = ({ students, setS
       />
     );
     });
-  }, [columns, mode, hoveredCell, activeCell, isEditing, lockedLessonIds, keyboardStudentId, keyboardLessonId, onCellFocus, toggleAttendance, toggleGrade]);
+  }, [columns, mode, hoveredCell, activeCell, isEditing, lockedLessonIds, keyboardStudentId, keyboardLessonId, onCellFocus, toggleAttendance, toggleGrade, participation]);
 
   // Рендер строк таблицы
   const renderTableRows = useCallback(() => {

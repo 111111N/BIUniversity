@@ -7,7 +7,8 @@ export const getPortalPageTitle = (pathname: string, role: UserRole) => {
   if (path.startsWith("/journal/")) {
     const subject = getAcademicSubjectDefinition(path.split("/")[2]);
     title = subject ? `${subject.name} — Журнал` : "Журнал";
-  } else if (path === "/assessments" || path.startsWith("/assessments/")) title = "Аттестации";
+  } else if (path === "/admin/audiences") title = "Подгруппы и потоки";
+  else if (path === "/assessments" || path.startsWith("/assessments/")) title = "Аттестации";
   else if (path.startsWith("/students/")) title = "Профиль студента";
   else if (path.startsWith("/teachers/")) title = "Профиль преподавателя";
   else {

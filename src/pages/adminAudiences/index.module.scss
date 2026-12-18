@@ -1,0 +1,37 @@
+@use "../../styles/administration" as administration;
+@use "../../styles/mixins" as shared;
+
+.page { @include administration.workspace; display: grid; gap: 20px; min-width: 0; }
+.stack { display: grid; gap: 14px; min-width: 0; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-block: 12px; }
+.actions h1 { margin: 0; font-size: 20px; }
+.actions .primary { margin-left: auto; }
+.actions > button, .actions > a, .selection button, .error button { @include administration.button; }
+.actions .primary { @include administration.primary; }
+.field { display: grid; gap: 8px; font-size: 14px; }
+.field input, .field textarea { @include shared.input; width: 100%; box-sizing: border-box; }
+.field textarea { resize: vertical; min-height: 100px; }
+.page h2 { font-size: 18px; margin: 0; }
+.stack > p { margin: 0; }
+.dates { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.selection { min-width: 0; border: 1px solid var(--ui-frame-border-color); border-radius: 12px; padding: 16px; }
+.selection legend { padding-inline: 8px; font-weight: 600; }
+.choices { display: grid; gap: 10px; padding-block: 12px; }
+.previewChoice { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border: 1px solid var(--ui-frame-border-color); border-radius: 10px; cursor: pointer; }
+.previewChoice:has(input:checked) { border-color: var(--ui-danger-text); background: color-mix(in srgb, var(--ui-danger-text) 8%, transparent); }
+.previewChoice input { appearance: none; flex-shrink: 0; width: 18px; height: 18px; display: grid; place-content: center; margin: 3px 0 0; border: 1px solid var(--ui-frame-border-color); border-radius: 50%; background: var(--ui-panel-muted); cursor: pointer; }
+.previewChoice input::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--ui-danger-text); transform: scale(0); }
+.previewChoice input:checked { border-color: var(--ui-danger-text); }
+.previewChoice input:checked::before { transform: scale(1); }
+.previewChoice input:focus-visible { outline: 2px solid var(--ui-danger-text); outline-offset: 3px; }
+.previewChoice span { min-width: 0; overflow-wrap: anywhere; }
+.note { display: block; color: var(--ui-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.error { color: var(--ui-danger-text); overflow-wrap: anywhere; }
+.history { display: grid; gap: 18px; padding-left: 22px; }
+.history li { min-width: 0; overflow-wrap: anywhere; }
+.composition { display: grid; gap: 14px; padding-left: 22px; }
+.composition li { overflow-wrap: anywhere; }
+.composition p { margin-block: 4px; }
+.panel { padding: 12px 16px; background: var(--ui-panel-muted); border: 1px solid var(--ui-frame-border-color); border-radius: 12px; }
+.panel summary { cursor: pointer; min-height: 32px; align-content: center; font-weight: 600; }
+@media (max-width: 600px) { .dates { grid-template-columns: 1fr; } .actions > a, .actions > button { flex: 1 1 auto; } .actions .primary { margin-left: 0; } }

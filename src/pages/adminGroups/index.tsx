@@ -197,6 +197,7 @@ export default function AdminGroupsPage() {
       <div className={styles.toolbar}>
         <SearchField label={selected ? "Поиск студента в группе" : "Поиск группы"} placeholder="" value={query} onChange={updateQuery} />
 
+        {!selected && <Link to="/admin/audiences">Подгруппы и потоки</Link>}
         {!selected && <button type="button" className={styles.primary} disabled={blocked} onClick={openCreation}>Создать группу</button>}
       </div>
       {!selected && <div className={styles.filtersRow}>

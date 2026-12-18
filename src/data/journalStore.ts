@@ -19,6 +19,7 @@ import { isAccountActive } from "../domain/accounts";
 import { canTeachLesson, findTeachingAssignment, hasGeneralTeachingMembership } from "../domain/teachingAssignments";
 import { readTeachingAssignmentsDocument } from "./teachingAssignmentsRead";
 import { JOURNAL_HISTORY_LIMIT } from "../domain/journalHistoryRetention";
+import { assertJournalParticipationChanges } from "../domain/journalParticipation";
 
 export const CURRENT_STUDENT_ID = "anna-smirnova";
 export const JOURNAL_PERIOD = "Сентябрь — ноябрь 2026 · демонстрационные занятия";
@@ -261,8 +262,10 @@ export const useJournal = (subject: string, group: string, actor: JournalActor =
       const next = typeof action === "function" ? action(previous) : action;
       const changes = collectChanges(previous, next, actor);
       try {
-        assertJournalTeachingChanges(actor.id, subject, group, changes, createSubjectLessons(subject, group, Date.now(), latestSchedule.snapshot.journal));
-        const dates = new Map(createSubjectLessons(subject, group, Date.now(), latestSchedule.snapshot.journal).map(lesson => [lesson.id, lesson.date]));
+        const currentLessons = createSubjectLessons(subject, group, Date.now(), latestSchedule.snapshot.journal);
+        assertJournalParticipationChanges(previous, next, currentLessons);
+        assertJournalTeachingChanges(actor.id, subject, group, changes, currentLessons);
+        const dates = new Map(currentLessons.map(lesson => [lesson.id, lesson.date]));
         const calendars = readGroupCalendarsDocument();
         const changedDates = changes.some(change => change.field === "roster") ? [...dates.values()] : changes.flatMap(change => change.lessonId && dates.has(change.lessonId) ? [dates.get(change.lessonId)!] : []);
         if (calendars.calendars.some(calendar => calendar.group.id === group && calendar.state === "closed") && changes.some(change => change.lessonId && !dates.has(change.lessonId))) throw new Error("Не удалось определить дату изменяемого занятия. Сначала восстановите его источник; закрытый период не изменён.");

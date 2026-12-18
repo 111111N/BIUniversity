@@ -4,6 +4,7 @@ import { ru } from "date-fns/locale";
 import type { Student, AttendanceStatus } from "../Attendance/data/students";
 import { isPerformanceLesson, lessonTypeLabels, type AcademicLesson } from "../../domain/academic";
 import { getJournalMetrics } from "../../domain/journal";
+import { selectOwnStudentJournalLessons } from "../../domain/studentJournal";
 import { getStudentJournalMonths, readStudentResultFilter, resolveStudentJournalMonth, selectStudentJournalLessons, selectStudentResults, type StudentResultFilter } from "../../domain/studentJournal";
 import { formatCount } from "../../domain/formatCount";
 import useJournalView from "../../hooks/useJournalView";
@@ -45,17 +46,18 @@ export default function StudentLessonJournal({ student, lessons, now }: { studen
     if (value === "all") next.delete("result"); else next.set("result", value);
     return next;
   }, { replace: true });
-  const months = getStudentJournalMonths(lessons);
+  const ownLessons = selectOwnStudentJournalLessons(lessons, student.id);
+  const months = getStudentJournalMonths(ownLessons);
   const month = resolveStudentJournalMonth(params.get("month"), months, now);
   const monthIndex = months.indexOf(month);
   const changeMonth = (value: string) => setParams((current) => { const next = new URLSearchParams(current); next.set("month", value); return next; }, { replace: true });
-  const periodLessons = selectStudentJournalLessons(lessons, month, "all");
-  const selected = selectStudentJournalLessons(lessons, month, lessonType);
+  const periodLessons = selectStudentJournalLessons(ownLessons, month, "all");
+  const selected = selectStudentJournalLessons(ownLessons, month, lessonType);
   const completed = selected.filter((lesson) => lesson.state === "completed");
   const results = selectStudentResults(completed, student, resultFilter);
   const upcoming = selected.filter((lesson) => lesson.state !== "completed").reverse();
   const remaining = selected.filter((lesson) => lesson.state === "scheduled").length;
-  const metrics = getJournalMetrics([student], completed.map((lesson) => lesson.id), completed.filter(isPerformanceLesson).map((lesson) => lesson.id));
+  const metrics = getJournalMetrics([student], completed.map((lesson) => lesson.id), completed.filter(isPerformanceLesson).map((lesson) => lesson.id), completed);
   const period = month === "all" ? "Весь семестр" : monthLabel(month);
   return <div className={styles.journal}>
     <div className={styles.toolbar}>

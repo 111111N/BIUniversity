@@ -38,6 +38,8 @@ import { inspectArchivedScheduleCalendars } from "./backupScheduleCalendars";
 import { inspectArchivedAcademicPeriodCalendars } from "./backupAcademicPeriodCalendars";
 import { ADMINISTRATIVE_DOCUMENTS_KEY } from "./administrativeDocumentTypes";
 import { IDENTITY_ATTESTATIONS_KEY } from "./identityAttestationTypes";
+import { TEACHING_AUDIENCES_KEY } from "./teachingAudienceTypes";
+import { SHARED_LESSON_DRAFTS_KEY } from "./sharedLessonDraftTypes";
 
 export const BACKUP_CORE_DOCUMENTS = {
   accounts: { key: "bi-university-accounts-v1", prefix: "bi-university-accounts-", label: "Учётные записи" },
@@ -57,6 +59,8 @@ export const BACKUP_PERIOD_DOCUMENTS = {
   teachingAssignments: { key: TEACHING_ASSIGNMENTS_KEY, prefix: "bi-university-teaching-assignments-", label: "Преподаватели по типам занятий" },
 } as const;
 export const BACKUP_SCHEDULE_DOCUMENTS = {
+  sharedLessonDrafts: { key: SHARED_LESSON_DRAFTS_KEY, prefix: "bi-university-shared-lesson-drafts-", label: "Проекты общих занятий" },
+  teachingAudiences: { key: TEACHING_AUDIENCES_KEY, prefix: "bi-university-teaching-audiences-", label: "Подгруппы и потоки" },
   scheduleTemplates: { key: SCHEDULE_TEMPLATES_KEY, prefix: "bi-university-schedule-templates-", label: "Именованные шаблоны расписания" },
   rooms: { key: ROOMS_KEY, prefix: "bi-university-rooms-", label: "Аудитории" },
 } as const;
@@ -133,6 +137,13 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
   let accountHistoryIndex: ArchivedAccountHistoryIndex | undefined;
   let accountCreationsIndex: ArchivedAccountCreations | undefined;
   const groups: GroupCatalogDocument | undefined = await read("groups", decodeGroupCatalog);
+  const { decodeTeachingAudiences } = await import("./teachingAudiences");
+  const audiences = await read("teachingAudiences", decodeTeachingAudiences);
+  if (audiences) {
+    result.checks.find(row => row.kind === "teachingAudiences")!.records = audiences.audiences.length;
+    const { inspectArchivedTeachingAudiences } = await import("./backupTeachingAudiences");
+    for (const finding of await inspectArchivedTeachingAudiences(audiences, accounts, groups, baseline.groupIds, archive.completedAt, signal)) issue(finding);
+  }
   const subjects: SubjectCatalogDocument | undefined = await read("subjects", (raw) => {
     const document = decodeSubjectCatalog(raw);
     const ids = new Set(document.subjects.map((subject) => subject.id));
@@ -145,6 +156,13 @@ export async function inspectBackupDocuments(archive: AdministrativeBackup, acto
     return document;
   });
   const scheduleTemplates = await read("scheduleTemplates", decodeScheduleTemplates);
+  const { decodeSharedLessonDrafts } = await import("./sharedLessonDrafts");
+  const sharedDrafts = await read("sharedLessonDrafts", decodeSharedLessonDrafts);
+  if (sharedDrafts) {
+    result.checks.find(row => row.kind === "sharedLessonDrafts")!.records = sharedDrafts.drafts.length;
+    const { inspectArchivedSharedLessonDrafts } = await import("./backupSharedLessonDrafts");
+    for (const finding of await inspectArchivedSharedLessonDrafts(sharedDrafts, { accounts, audiences, schedule }, archive.completedAt, signal)) issue(finding);
+  }
   const rooms = await read("rooms", decodeRooms);
   if (rooms) result.checks.find(row => row.kind === "rooms")!.records = rooms.rooms.length;
   checkBackupAbort(signal);

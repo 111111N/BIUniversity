@@ -57,8 +57,8 @@ const Journal = () => {
   const chartsData = useMemo(() => {
     const completedLessons = visibleLessons.filter((lesson) => lesson.state === "completed");
     const lessonIds = completedLessons.map((lesson) => lesson.id);
-    const attendanceCounts = calculateAttendanceCounts(students, lessonIds);
-    const gradeCounts = calculateGradeCounts(students, completedLessons.filter(isPerformanceLesson).map((lesson) => lesson.id));
+    const attendanceCounts = calculateAttendanceCounts(students, lessonIds, completedLessons);
+    const gradeCounts = calculateGradeCounts(students, completedLessons.filter(isPerformanceLesson).map((lesson) => lesson.id), completedLessons);
     return {
       topAttendance: getTopBottom(students, attendanceCounts, true),
       bottomAttendance: getTopBottom(students, attendanceCounts, false),

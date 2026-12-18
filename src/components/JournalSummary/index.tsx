@@ -8,9 +8,9 @@ interface JournalSummaryProps { students: Student[]; lessons: AcademicLesson[]; 
 
 export default function JournalSummary({ students, lessons, period }: JournalSummaryProps) {
   const completedLessons = lessons.filter((lesson) => lesson.state === "completed");
-  const metrics = getJournalMetrics(students, completedLessons.map((lesson) => lesson.id), completedLessons.filter(isPerformanceLesson).map((lesson) => lesson.id));
+  const metrics = getJournalMetrics(students, completedLessons.map((lesson) => lesson.id), completedLessons.filter(isPerformanceLesson).map((lesson) => lesson.id), completedLessons);
   const completion = metrics.total ? Math.round(metrics.completion) : null;
-  const emptyReason = completedLessons.length ? "В группе пока нет студентов" : "Нет проведённых занятий";
+  const emptyReason = completedLessons.length ? students.length && completedLessons.some(lesson => lesson.participation !== undefined) ? "Нет участников выбранных занятий" : "В группе пока нет студентов" : "Нет проведённых занятий";
   const dominantGrade = metrics.gradesCount
     ? metrics.distribution.reduce((best, item) => item.count > best.count ? item : best)
     : null;

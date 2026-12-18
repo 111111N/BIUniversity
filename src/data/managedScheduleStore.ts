@@ -58,7 +58,7 @@ export const getManagedScheduleTeachers = () => {
     return state.accounts.filter((account) => account.role === "teacher" && isAccountActive(account)).map((account) => ({ id: account.id, name: account.scheduleName || account.name, memberships: account.memberships, teachingAssignments: scopes.assignments.filter(row => row.teacherId === account.id) }));
   } catch (error) { console.error("Не удалось прочитать назначения преподавателей для расписания:", error); return []; }
 };
-const getOtherPublishedLessons = (snapshot: ManagedScheduleSnapshot, weekStart: string, groupId: string) => {
+export const getOtherPublishedLessons = (snapshot: ManagedScheduleSnapshot, weekStart: string, groupId: string) => {
   const replacedGroups = new Set(snapshot.published.filter((week) => week.weekStart === weekStart).map((week) => week.groupId));
   replacedGroups.add(groupId);
   const demo = createDemoWeekSchedule(parseCalendarDate(weekStart)!).flatMap((lesson): ManagedLesson[] => {

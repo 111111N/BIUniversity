@@ -12,13 +12,21 @@ import { ADMINISTRATIVE_DOCUMENTS_KEY } from "./administrativeDocumentTypes";
 import { IDENTITY_ATTESTATIONS_KEY } from "./identityAttestationTypes";
 import { decodeAdministrativeDocuments } from "./administrativeDocuments";
 import { decodeIdentityAttestations } from "./identityAttestations";
+import { decodeTeachingAudiences } from "./teachingAudiences";
+import { TEACHING_AUDIENCES_KEY } from "./teachingAudienceTypes";
+import { SHARED_LESSON_DRAFTS_KEY } from "./sharedLessonDraftTypes";
+import { decodeSharedLessonDrafts } from "./sharedLessonDrafts";
 
 const KINDS = new Map<string, BackupDocumentKind>([[EDUCATION_DIRECTORIES_KEY, "educationDirectories"], [CURRICULA_KEY, "curricula"], [GROUP_CALENDARS_KEY, "groupCalendars"], [TEACHING_ASSIGNMENTS_KEY, "teachingAssignments"], [ROOMS_KEY, "rooms"], [SCHEDULE_TEMPLATES_KEY, "scheduleTemplates"]]);
 export const getBackupSelectionDocumentKind = (key: string) => KINDS.get(key);
 KINDS.set(ADMINISTRATIVE_DOCUMENTS_KEY, "administrativeDocuments");
 KINDS.set(IDENTITY_ATTESTATIONS_KEY, "identityAttestations");
+KINDS.set(TEACHING_AUDIENCES_KEY, "teachingAudiences");
+KINDS.set(SHARED_LESSON_DRAFTS_KEY, "sharedLessonDrafts");
 
 export const BACKUP_SELECTION_DOCUMENTS: readonly DocumentSelectionDefinition[] = [
+  { key: SHARED_LESSON_DRAFTS_KEY, prefix: "bi-university-shared-lesson-drafts-", label: "Проекты общих занятий и их история", decode: decodeSharedLessonDrafts, collections: [{ name: "drafts", recordCollection: "shared-lesson-drafts" }, { name: "history", recordCollection: "shared-lesson-draft-history" }] },
+  { key: TEACHING_AUDIENCES_KEY, prefix: "bi-university-teaching-audiences-", label: "Подгруппы, потоки и их история", decode: decodeTeachingAudiences, collections: [{ name: "audiences", recordCollection: "teaching-audiences" }, { name: "history", recordCollection: "teaching-audience-history" }] },
   { key: ADMINISTRATIVE_DOCUMENTS_KEY, prefix: "bi-university-administrative-documents-", label: "Документы, приказы и их история", decode: decodeAdministrativeDocuments, collections: [{ name: "documents", recordCollection: "administrative-documents" }, { name: "history", recordCollection: "administrative-document-history" }] },
   { key: IDENTITY_ATTESTATIONS_KEY, prefix: "bi-university-identity-attestations-", label: "Сведения о ФИО/почте по документам", decode: decodeIdentityAttestations, historyName: "events", collections: [{ name: "events", recordCollection: "identity-attestation-events" }] },
   { key: EDUCATION_DIRECTORIES_KEY, prefix: "bi-university-education-directories-", label: "Программы и формы обучения", decode: decodeEducationDirectories, collections: [{ name: "programs", recordCollection: "education-programs" }, { name: "forms", recordCollection: "study-forms" }, { name: "history", recordCollection: "education-directory-history" }] },
